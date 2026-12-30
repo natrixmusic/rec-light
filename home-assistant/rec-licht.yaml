@@ -1,7 +1,7 @@
 blueprint:
   name: "Rec-licht: red lights while recording"
   description: >-
-    Turns your lights red for as long as Ableton Live is recording, and puts them back the way they were afterwards.
+    Turns your lights red for as long as you are recording, and puts them back the way they were afterwards.
     Works with the free Rec-licht app for the Mac.
 
 

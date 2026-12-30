@@ -1,7 +1,7 @@
 blueprint:
   name: "Rec-licht: rood licht tijdens een opname"
   description: >-
-    Zet je lampen rood zolang Ableton Live opneemt, en daarna terug zoals ze stonden.
+    Zet je lampen rood zolang je opneemt, en daarna terug zoals ze stonden.
     Werkt samen met de gratis app Rec-licht voor de Mac.
 
 
