@@ -57,12 +57,26 @@ namespace
 }
 
 //==============================================================================
-bool& inHetNederlands()
+namespace
 {
-    static bool n = juce::SystemStats::getDisplayLanguage().startsWithIgnoreCase ("nl");
-    return n;
+    std::atomic<bool> gekozenNederlands { false };
+    juce::CriticalSection& bestandSlot() { static juce::CriticalSection s; return s; } // alle plugins in deze DAW delen een bestand
 }
-juce::String nl (const char* nederlands, const char* engels) { return inHetNederlands() ? nederlands : engels; }
+bool inHetNederlands() { return gekozenNederlands.load(); }
+juce::String nl (const char* nederlands, const char* engels) { return juce::String::fromUTF8 (inHetNederlands() ? nederlands : engels); }
+
+void leesTaal()
+{
+    const juce::ScopedLock l (bestandSlot());
+    gekozenNederlands = Huis::lees().taal == "nl";
+}
+
+void zetTaal (bool nederlands)
+{
+    const juce::ScopedLock l (bestandSlot());
+    gekozenNederlands = nederlands;
+    Huis::wijzig ([nederlands] (Huis& h) { h.taal = nederlands ? "nl" : "en"; return true; });
+}
 
 juce::File Huis::bestand()
 {
@@ -82,7 +96,15 @@ Huis Huis::lees()
     h.poort = static_cast<int> (st.getProperty ("poort", h.poort));
     h.ip = st.getProperty ("ip", {}).toString();
     h.ipVan = st.getProperty ("ip_van", {}).toString();
+    h.taal = st.getProperty ("taal", h.taal).toString();
     return h;
+}
+
+bool Huis::wijzig (const std::function<bool (Huis&)>& doe)
+{
+    const juce::ScopedLock l (bestandSlot());
+    auto h = lees();
+    return doe (h) && h.bewaar();
 }
 
 bool Huis::bewaar() const
@@ -95,6 +117,7 @@ bool Huis::bewaar() const
     o->setProperty ("webhook", haak);
     o->setProperty ("ip", ip);
     o->setProperty ("ip_van", ipVan);
+    o->setProperty ("taal", taal);
     return bestand().getParentDirectory().createDirectory().wasOk() && bestand().replaceWithText (juce::JSON::toString (st));
 }
 
@@ -128,10 +151,13 @@ bool Huis::vraag (const juce::String& eersteRegel, const juce::String& lijf, con
     char buf[64] = {};
     if (klaar != 1 || s.read (buf, 63, false) <= 12 || ! juce::String (buf).contains (" 200 ")) return false;
     if (isNaam) // onthoud het IP-adres, want het script in Live mag nooit op het opzoeken wachten
-    {
-        auto nu = lees();
-        if (nu.naam == naam && (nu.ip != cijfers || nu.ipVan != naam)) { nu.ip = cijfers; nu.ipVan = naam; nu.bewaar(); }
-    }
+        wijzig ([&] (Huis& h)
+        {
+            if (h.naam != naam || (h.ip == cijfers && h.ipVan == naam)) return false;
+            h.ip = cijfers;
+            h.ipVan = naam;
+            return true;
+        });
     return true;
 }
 
@@ -150,6 +176,14 @@ Verbinding::Verbinding (std::atomic<float>& handKnop) : juce::Thread ("Rec-licht
 Verbinding::~Verbinding() { stopThread (10000); }
 void Verbinding::begin() { if (! isThreadRunning()) startThread (juce::Thread::Priority::low); }
 bool Verbinding::leeft (const Bron& b) { return juce::Time::currentTimeMillis() - b.t.load() < geduldMs; }
+
+juce::String Verbinding::gast()
+{
+    const juce::PluginHostType g;
+    if (g.type != juce::PluginHostType::UnknownHost) return g.getHostDescription();
+    const auto app = juce::File (juce::PluginHostType::getHostPath()).getParentDirectory().getParentDirectory().getParentDirectory(); // X.app/Contents/MacOS/X
+    return app.hasFileExtension ("app") ? app.getFileNameWithoutExtension() : juce::String();
+}
 
 Verbinding::Waar Verbinding::eigen() const // wat deze plugin zelf weet
 {
@@ -239,6 +273,7 @@ void Verbinding::run()
 
         const auto nu = juce::Time::currentTimeMillis();
         const auto w = eigen();
+        if (nu - gemeld >= 1000) leesTaal();
         if (w != was || nu - gemeld >= 1000) { meld (s, w); was = w; gemeld = nu; }
 
         const auto alleen = ! leeft (app) && ! leeft (script);
@@ -253,8 +288,8 @@ void Verbinding::run()
 //==============================================================================
 RecLicht::RecLicht()
     : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())),
-      knoppen (*this, nullptr, "rec-licht", { std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "hand", 1 }, nl ("Rood licht", "Red light"), false,
-                   juce::AudioParameterBoolAttributes().withStringFromValueFunction ([] (bool b, int) { return b ? nl ("Aan", "On") : nl ("Uit", "Off"); })
+      knoppen (*this, nullptr, "rec-licht", { std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "hand", 1 }, "Red light", false,
+                   juce::AudioParameterBoolAttributes().withStringFromValueFunction ([] (bool b, int) { return juce::String (b ? "On" : "Off"); })
                                                        .withValueFromStringFunction ([] (const juce::String& t) { return juce::StringArray { "aan", "on", "1" }.contains (t.trim().toLowerCase()); })) }),
       verbinding (*knoppen.getRawParameterValue ("hand"))
 {
@@ -297,7 +332,8 @@ namespace kleur
 class Tandwiel final : public juce::Button
 {
 public:
-    Tandwiel() : juce::Button ("Rec-licht") { setTitle (nl ("Instellingen", "Settings")); setTooltip (nl ("Instellingen", "Settings")); setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    Tandwiel() : juce::Button ("Rec-licht") { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    void vertaal() { const auto t = nl ("Instellingen", "Settings"); setTitle (t); setTooltip (t); }
     void paintButton (juce::Graphics& g, bool over, bool ingedrukt) override
     {
         const auto vlak = getLocalBounds().toFloat();
@@ -317,7 +353,7 @@ public:
     }
 };
 
-/// Het blad achter het tandwieltje: waar staat Home Assistant?
+/// Het blad achter het tandwieltje: waar staat Home Assistant, en welke taal wil je?
 class Instelblad final : public juce::Component, private juce::Timer
 {
 public:
@@ -325,14 +361,14 @@ public:
 
     Instelblad (Nakijker& k, const Verbinding& v) : kijker (k), verbinding (v)
     {
-        setTitle (nl ("Instellingen", "Settings"));
         setComponentID ("instelblad");
         veld.setComponentID ("adres");
         bewaar.setComponentID ("bewaar");
         terug.setComponentID ("terug");
         setFocusContainerType (FocusContainerType::keyboardFocusContainer);
-        for (auto* c : std::initializer_list<juce::Component*> { &veld, &terug, &bewaar }) addAndMakeVisible (c);
-        veld.setTitle (nl ("Intern IP-adres van Home Assistant", "Internal IP address of Home Assistant"));
+        engels.setComponentID ("taal-en");
+        ned.setComponentID ("taal-nl");
+        for (auto* c : std::initializer_list<juce::Component*> { &veld, &terug, &bewaar, &engels, &ned }) addAndMakeVisible (c);
         veld.setFont (juce::Font (juce::FontOptions (16.0f)));
         veld.setIndents (9, 0);
         veld.setJustification (juce::Justification::centredLeft);
@@ -346,12 +382,22 @@ public:
         veld.setColour (juce::CaretComponent::caretColourId, kleur::tekst);
         veld.onReturnKey = [this] { bewaren(); };
         veld.onEscapeKey = [this] { sluit(); };
-        for (auto* k : { &terug, &bewaar })
+        for (auto* k : { &terug, &bewaar, &engels, &ned })
         {
             k->setColour (juce::TextButton::buttonColourId, k == &bewaar ? kleur::tekst : kleur::vak);
             k->setColour (juce::TextButton::textColourOffId, k == &bewaar ? kleur::onder : kleur::tekst);
+            k->setColour (juce::TextButton::buttonOnColourId, kleur::tekst);
+            k->setColour (juce::TextButton::textColourOnId, kleur::onder);
             k->setColour (juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
         }
+        for (auto* k : { &engels, &ned })
+        {
+            k->setClickingTogglesState (true);
+            k->setRadioGroupId (1);
+            k->setConnectedEdges (k == &engels ? juce::Button::ConnectedOnRight : juce::Button::ConnectedOnLeft);
+            k->onClick = [this] { zetTaal (ned.getToggleState()); timerCallback(); };
+        }
+        vertaal();
         terug.onClick = [this] { sluit(); };
         bewaar.onClick = [this] { bewaren(); };
     }
@@ -371,14 +417,17 @@ public:
 
     void bewaren()
     {
-        auto h = Huis::lees();
-        const auto was = h.tekst();
-        fout = ! h.zet (veld.getText().trim().isEmpty() ? Huis().naam : veld.getText());
+        const auto ok = Huis::wijzig ([this] (Huis& h)
+        {
+            const auto was = h.tekst();
+            fout = ! h.zet (veld.getText().trim().isEmpty() ? Huis().naam : veld.getText());
+            if (h.tekst() != was) { h.ip.clear(); h.ipVan.clear(); }
+            if (! fout) adres = h.tekst();
+            return ! fout;
+        });
         if (! fout)
         {
-            if (h.tekst() != was) { h.ip.clear(); h.ipVan.clear(); }
-            bewaard = h.bewaar();
-            adres = h.tekst();
+            bewaard = ok;
             veld.setText (adres, false);
             zelf = false;
         }
@@ -386,9 +435,22 @@ public:
     }
 
 private:
+    void vertaal()
+    {
+        nederlands = inHetNederlands();
+        setTitle (nl ("Instellingen", "Settings"));
+        veld.setTitle (nl ("Intern IP-adres van Home Assistant", "Internal IP address of Home Assistant"));
+        terug.setButtonText (nl ("Terug", "Back"));
+        bewaar.setButtonText (nl ("Bewaren", "Save"));
+        (nederlands ? ned : engels).setToggleState (true, juce::dontSendNotification);
+        repaint();
+    }
     void resized() override
     {
         auto r = getLocalBounds().reduced (20, 18);
+        auto t = r.withHeight (24).translated (0, -2).removeFromRight (172);
+        engels.setBounds (t.removeFromLeft (80));
+        ned.setBounds (t);
         r.removeFromTop (54);
         veld.setBounds (r.removeFromTop (34));
         auto k = r.removeFromBottom (30);
@@ -400,7 +462,7 @@ private:
         kleur::achtergrond (g, getLocalBounds());
         g.setColour (kleur::tekst);
         g.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::bold)));
-        g.drawText (nl ("Instellingen", "Settings"), 20, 18, getWidth() - 40, 20, juce::Justification::centredLeft);
+        g.drawText (nl ("Instellingen", "Settings"), 20, 18, getWidth() - 40 - 176, 20, juce::Justification::centredLeft);
         g.setColour (kleur::zacht);
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
         g.drawText (nl ("Intern IP-adres van Home Assistant", "Internal IP address of Home Assistant"), 20, 46, getWidth() - 40, 18, juce::Justification::centredLeft);
@@ -413,6 +475,7 @@ private:
     void timerCallback() override
     {
         using K = Nakijker;
+        if (nederlands != inHetNederlands()) vertaal();
         auto s = verbinding.volgensApp (adres);
         if (s == K::niets) // zonder de app kijken we zelf, anders vraagt macOS nodeloos of Live je netwerk op mag
         {
@@ -432,10 +495,10 @@ private:
     Nakijker& kijker; // van de plugin zelf: zo hapert het sluiten van het venster nooit
     const Verbinding& verbinding;
     juce::TextEditor veld;
-    juce::TextButton terug { nl ("Terug", "Back") }, bewaar { nl ("Bewaren", "Save") };
+    juce::TextButton terug, bewaar, engels { "English" }, ned { "Nederlands" };
     juce::String stand, adres;
     juce::Colour lampje;
-    bool bewaard = false, fout = false, zelf = false;
+    bool bewaard = false, fout = false, zelf = false, nederlands = false;
 };
 
 class Bord final : public juce::AudioProcessorEditor, private juce::Timer
@@ -444,7 +507,8 @@ public:
     explicit Bord (RecLicht& e) : AudioProcessorEditor (e), eigenaar (e), blad (e.kijker, e.verbinding), koppeling (e.knoppen, "hand", knop)
     {
         e.verbinding.begin();
-        knop.setButtonText (nl ("Rood zetten met de hand", "Turn red by hand"));
+        leesTaal();
+        vertaal();
         knop.setColour (juce::ToggleButton::textColourId, juce::Colour (0xffc9ced4));
         knop.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xffff5247));
         knop.setColour (juce::ToggleButton::tickDisabledColourId, juce::Colour (0xff6b7178));
@@ -500,9 +564,16 @@ public:
     }
 
 private:
+    void vertaal()
+    {
+        nederlands = inHetNederlands();
+        knop.setButtonText (nl ("Rood zetten met de hand", "Turn red by hand"));
+        wiel.vertaal();
+    }
     void timerCallback() override
     {
         using V = Verbinding;
+        if (nederlands != inHetNederlands()) vertaal();
         const auto s = eigenaar.verbinding.stand();
         const auto rood = s.waar != V::niets;
         const auto live = gast.isAbletonLive();
@@ -526,6 +597,7 @@ private:
     juce::AudioProcessorValueTreeState::ButtonAttachment koppeling;
     juce::PluginHostType gast;
     float gloed = 0.0f;
+    bool nederlands = false;
     juce::String titel, uitleg;
 };
 

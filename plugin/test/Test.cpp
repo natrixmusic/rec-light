@@ -46,7 +46,6 @@ int main (int argc, char** argv)
     map.createDirectory();
     const auto draai = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
     using V = Verbinding;
-    inHetNederlands() = true;
 
     NepHuis huis;
     const auto inst = Huis::bestand();
@@ -137,16 +136,16 @@ int main (int argc, char** argv)
     foto (*e, map.getChildFile ("plugin-tandwiel.png"));
     wiel->triggerClick(); draai (150);
     test ("tandwiel opent het blad met het adres van nu", blad->isVisible() && veld->getText() == "127.0.0.1:1");
-    test ("verkeerd adres: geen antwoord", tot ("Geen antwoord"));
+    test ("verkeerd adres: geen antwoord", tot ("No answer"));
     foto (*e, map.getChildFile ("plugin-instellen-fout.png"));
     veld->setText ("wat is dit?"); bewaar->triggerClick(); draai (150);
-    test ("onzin: niet bewaard", blad->getDescription().contains ("begrijp ik niet") && static_cast<int> (bestand()["poort"]) == 1);
+    test ("onzin: niet bewaard", blad->getDescription().contains ("not a valid address") && static_cast<int> (bestand()["poort"]) == 1);
     veld->setText ("http://127.0.0.1:" + juce::String (huis.s.getBoundPort()) + "/"); bewaar->triggerClick();
-    test ("goed adres: bewaard en bereikbaar", tot ("Bewaard. Home Assistant antwoordt"));
+    test ("goed adres: bewaard en bereikbaar", tot ("Saved. Home Assistant answers"));
     foto (*e, map.getChildFile ("plugin-instellen-goed.png"));
     test ("al de rest in het bestand blijft staan", static_cast<int> (bestand()["poort"]) == huis.s.getBoundPort() && bestand()["webhook"].toString() == "proef" && ! static_cast<bool> (bestand().getProperty ("aftellen", true)) && bestand()["ip"].toString().isEmpty());
     veld->setText ("localhost:" + juce::String (huis.s.getBoundPort())); bewaar->triggerClick(); draai (200);
-    test ("een naam: het IP-adres wordt onthouden", tot ("Bewaard. Home Assistant antwoordt") && bestand()["home_assistant"].toString() == "localhost" && bestand()["ip"].toString() == "127.0.0.1" && bestand()["ip_van"].toString() == "localhost");
+    test ("een naam: het IP-adres wordt onthouden", tot ("Saved. Home Assistant answers") && bestand()["home_assistant"].toString() == "localhost" && bestand()["ip"].toString() == "127.0.0.1" && bestand()["ip_van"].toString() == "localhost");
 
     // draait de app, dan vraagt de plugin het aan haar en raakt ze zelf het netwerk niet aan
     const auto aantal = [&] { const juce::ScopedLock l (huis.slot); return huis.aantal; };
@@ -154,16 +153,31 @@ int main (int argc, char** argv)
     const auto nu = Huis::lees().tekst();
     alsApp (nu, R"(,"antwoord":true)");
     const auto eerder = aantal();
-    test ("de app zegt dat het adres antwoordt", tot ("Home Assistant antwoordt"));
+    test ("de app zegt dat het adres antwoordt", tot ("Home Assistant answers"));
     veld->setText ("10.0.0.7"); bewaar->triggerClick(); draai (300);
-    test ("nieuw adres: even wachten op de app", blad->getDescription() == "Bewaard. Even kijken..." && bestand()["home_assistant"].toString() == "10.0.0.7");
+    test ("nieuw adres: even wachten op de app", blad->getDescription() == "Saved. Checking..." && bestand()["home_assistant"].toString() == "10.0.0.7");
     alsApp ("10.0.0.7", "");
-    test ("de app is nog aan het kijken", blad->getDescription() == "Bewaard. Even kijken...");
+    test ("de app is nog aan het kijken", blad->getDescription() == "Saved. Checking...");
     alsApp ("10.0.0.7", R"(,"antwoord":false)");
-    test ("de app krijgt geen antwoord", tot ("Geen antwoord") && aantal() == eerder);
+    test ("de app krijgt geen antwoord", tot ("No answer") && aantal() == eerder);
     alsApp ("10.0.0.7", R"(,"antwoord":true)");
-    test ("en nu wel", tot ("Bewaard. Home Assistant antwoordt") && aantal() == eerder);
-    dynamic_cast<juce::Button*> (blad->findChildWithID ("terug"))->triggerClick(); draai (150);
+    test ("en nu wel", tot ("Saved. Home Assistant answers") && aantal() == eerder);
+
+    // de taal: standaard Engels, en te kiezen op hetzelfde blad
+    auto* engels = dynamic_cast<juce::Button*> (blad->findChildWithID ("taal-en"));
+    auto* ned = dynamic_cast<juce::Button*> (blad->findChildWithID ("taal-nl"));
+    auto* terug = dynamic_cast<juce::Button*> (blad->findChildWithID ("terug"));
+    test ("na de installatie is alles Engels", Huis().taal == "en" && engels->getToggleState() && ! ned->getToggleState() && terug->getButtonText() == "Back" && blad->getTitle() == "Settings" && bestand()["taal"].toString() == "en");
+    ned->triggerClick(); draai (200);
+    test ("Nederlands kiezen: het blad verandert meteen", ned->getToggleState() && ! engels->getToggleState() && terug->getButtonText() == "Terug" && blad->getTitle() == "Instellingen" && blad->getDescription().contains ("Home Assistant antwoordt"));
+    test ("en de keuze staat in het bestand, met al de rest", bestand()["taal"].toString() == "nl" && bestand()["home_assistant"].toString() == "10.0.0.7" && ! static_cast<bool> (bestand().getProperty ("aftellen", true)));
+    draai (1300); test ("en blijft staan", ned->getToggleState() && inHetNederlands());
+    { std::unique_ptr<juce::AudioProcessorEditor> f (tweede.createEditor()); draai (200); test ("ook in een nieuw venster", dynamic_cast<juce::Button*> (f->findChildWithID ("tandwiel"))->getTitle() == "Instellingen"); }
+    { auto st = bestand(); st.getDynamicObject()->setProperty ("taal", "en"); inst.replaceWithText (juce::JSON::toString (st)); }
+    for (int i = 0; i < 30 && terug->getButtonText() != "Back"; ++i) draai (100);
+    test ("gekozen in de app: de plugin volgt", terug->getButtonText() == "Back" && engels->getToggleState() && ! ned->getToggleState());
+    test ("de knop voor de DAW is Engels en houdt haar nummer", p.knoppen.getParameter ("hand")->getName (50) == "Red light" && p.knoppen.getParameter ("hand")->getParameterID() == "hand" && p.knoppen.getParameter ("hand")->getText (1.0f, 10) == "On" && p.knoppen.getParameter ("hand")->getValueForText ("aan") > 0.5f);
+    terug->triggerClick(); draai (150);
     test ("terug sluit het blad", ! blad->isVisible());
 
     e.reset();
@@ -199,7 +213,7 @@ int main (int argc, char** argv)
     inst.replaceWithText (R"({"home_assistant":"192.168.1.20","poort":8123,"webhook":"rec-licht"})");
     for (const auto taal : { "nl", "en" })
     {
-        inHetNederlands() = juce::String (taal) == "nl";
+        zetTaal (juce::String (taal) == "nl");
         std::unique_ptr<juce::AudioProcessorEditor> f (p.createEditor());
         const auto bij = [&] (const char* n) { foto (*f, map.getChildFile ("plugin-" + juce::String (taal) + "-" + n + ".png")); };
         for (int i = 0; i < 3; ++i) zend (script, R"({"v":1,"van":"script","opname":false,"waar":"","ha":true})");

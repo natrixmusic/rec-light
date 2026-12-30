@@ -8,7 +8,7 @@ extension Color {
 
 /// Het bord dat in een studio boven de deur hangt.
 struct RecBord: View {
-    let aan: Bool
+    let aan: Bool, zegt: String
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 13, style: .continuous).fill(LinearGradient(colors: [Color(0x4A5058), Color(0x2A2E34)], startPoint: .top, endPoint: .bottom))
@@ -22,7 +22,7 @@ struct RecBord: View {
         .shadow(color: Color(0xFF2A1F).opacity(aan ? 0.6 : 0), radius: 16)
         .animation(.easeOut(duration: 0.25), value: aan)
         .accessibilityElement()
-        .accessibilityLabel(aan ? nl("Rood: opname bezig", en: "Red: recording") : nl("Uit", en: "Off"))
+        .accessibilityLabel(zegt)
     }
 }
 
@@ -55,8 +55,7 @@ struct Paneel: View {
         switch model.waar {
         case .arrangement: nl("Opname in Arrangement", en: "Recording in Arrangement")
         case .session: nl("Opname in Session", en: "Recording in Session")
-        case .daw: nl("Opname bezig", en: "Recording")
-        case .midi: nl("Opname via MIDI", en: "Recording via MIDI")
+        case .daw, .midi: model.wie.map { nl("Opname in \($0)", en: "Recording in \($0)") } ?? (model.waar == .daw ? nl("Opname bezig", en: "Recording") : nl("Opname via MIDI", en: "Recording via MIDI"))
         case .hand: nl("Rood met de hand", en: "Red by hand")
         case .niets: model.stap == .klaar ? nl("Klaar voor opname", en: "Ready to record") : nl("Bijna klaar", en: "Almost ready")
         }
@@ -64,20 +63,12 @@ struct Paneel: View {
     private var uitleg: String {
         if model.waar != .niets { return model.thuis == false ? nl("Home Assistant antwoordt niet", en: "Home Assistant does not answer") : nl("Je lampen zijn rood", en: "Your lights are red") }
         if model.stap != .klaar { return nl("Nog even instellen", en: "A few steps to go") }
-        return model.live ? nl("Wordt vanzelf rood als Live opneemt", en: "Turns red when Live records") : nl("Wordt vanzelf rood bij een opname", en: "Turns red when you record")
-    }
-    private var liveTekst: String {
-        switch model.liveStand {
-        case .gekoppeld: model.scriptOud ? nl("Oude versie", en: "Old version") : nl("Gekoppeld", en: "Connected")
-        case .dicht: nl("Live staat niet open", en: "Live is not open")
-        case .start: nl("Live start op…", en: "Live is starting…")
-        case .los: model.zonderLive ? nl("Niet gebruikt", en: "Not used") : nl("Niet gekoppeld", en: "Not connected")
-        }
+        return nl("Wordt vanzelf rood bij een opname", en: "Turns red when you record")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            RecBord(aan: model.waar != .niets)
+            RecBord(aan: model.waar != .niets, zegt: model.waar != .niets ? nl("Rood: opname bezig", en: "Red: recording") : nl("Uit", en: "Off"))
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(titel).font(.system(size: 15, weight: .semibold))
@@ -94,9 +85,9 @@ struct Paneel: View {
             Divider()
             VStack(alignment: .leading, spacing: 9) {
                 thuis
-                live
+                programmas
                 Regel(kleur: model.midiKlaar ? .green : .gray, naam: "MIDI", stand: model.leert ? nl("Druk op je knop…", en: "Press your button…") : model.regel?.tekst ?? nl("Poort “Rec-licht”", en: "Port “Rec-licht”")) {
-                    Button(model.leert ? "Stop" : model.regel == nil ? nl("Leer", en: "Learn") : nl("Wis", en: "Clear")) { model.regel == nil || model.leert ? model.leer() : model.vergeet() }.controlSize(.small)
+                    Button(model.leert ? "Stop" : model.regel == nil ? nl("Leer", en: "Learn") : nl("Wis", en: "Clear")) { model.regel == nil || model.leert ? model.leer() : model.vergeetMidi() }.controlSize(.small)
                 }
                 if let r = model.regel { Toggle(nl("Elke druk zet hem om", en: "Each press toggles"), isOn: Binding(get: { r.wissel }, set: { model.zetWissel($0) })).toggleStyle(.checkbox).padding(.leading, 17) }
             }
@@ -109,6 +100,12 @@ struct Paneel: View {
                 }
             }
             VStack(spacing: 8) {
+                HStack {
+                    Text(nl("Taal", en: "Language"))
+                    Spacer()
+                    Picker(nl("Taal", en: "Language"), selection: Binding(get: { model.inst.spreekt }, set: { model.zetTaal($0) })) { ForEach(Taal.allCases, id: \.self) { Text($0.naam).tag($0) } }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
                 HStack {
                     Toggle(nl("Start vanzelf mee op", en: "Open at login"), isOn: Binding(get: { model.startMee }, set: { model.zetStartMee($0) })).toggleStyle(.checkbox)
                     Spacer()
@@ -161,26 +158,54 @@ struct Paneel: View {
         }
     }
 
-    @ViewBuilder private var live: some View {
-        Regel(kleur: model.live ? (model.scriptOud ? .orange : .green) : .gray, naam: "Ableton Live", stand: liveTekst) {
-            if model.zonderLive, model.liveStand == .los { Button(nl("Koppel", en: "Connect")) { model.koppel() }.controlSize(.small) }
+    /// Welke muziekprogramma's staan er open, en wat moet je er nog kiezen?
+    @ViewBuilder private var programmas: some View {
+        ForEach(model.rijen) { r in
+            let oud = r.daw.via == .script && model.scriptOud
+            Regel(kleur: oud ? .orange : r.stand == .gekoppeld ? .green : .gray, naam: r.daw.naam, stand: stand(r, oud))
+            if oud || model.stap == .daw || model.stap == .klaar { hulp(r, oud) }
         }
-        if model.scriptOud {
+        if model.rijen.isEmpty {
+            Regel(kleur: .gray, naam: "DAW", stand: nl("Geen open", en: "None open"))
+            if model.stap == .daw {
+                if model.pluginKlaar {
+                    stap(nl("Open je muziekprogramma. Dan zie je hier wat je er één keer moet kiezen.", en: "Open your music software. Then you see here what to choose in it, just once.")) {
+                        Button(nl("Overslaan", en: "Skip")) { model.zonderDaw() }
+                    }
+                } else {
+                    stap(nl("Deze knop zet de plugin klaar voor je muziekprogramma.", en: "This button installs the plugin for your music software.")) {
+                        Button(nl("Zet de plugin klaar", en: "Install the plugin")) { model.koppel() }.buttonStyle(.borderedProminent)
+                        Button(nl("Overslaan", en: "Skip")) { model.zonderDaw() }
+                    }
+                }
+            }
+        }
+    }
+    private func stand(_ r: DawRij, _ oud: Bool) -> String {
+        switch r.stand {
+        case .gekoppeld: oud ? nl("Oude versie", en: "Old version") : nl("Gekoppeld", en: "Connected")
+        case .dicht: nl("Staat niet open", en: "Not open")
+        case .start: nl("Start op…", en: "Starting…")
+        case .los: nl("Niet gekoppeld", en: "Not connected")
+        }
+    }
+    @ViewBuilder private func hulp(_ r: DawRij, _ oud: Bool) -> some View {
+        let naam = r.daw.naam
+        if oud {
             if model.scriptVers { kader(nl("Er staat een nieuwe versie klaar. Start Live een keer opnieuw.", en: "A new version is in place. Restart Live once.")) }
             else { kader(nl("Er is een nieuwe versie. Zet ze klaar en start Live opnieuw.", en: "There is a new version. Install it and restart Live.")) { Button(nl("Bijwerken", en: "Update")) { model.koppel() }.buttonStyle(.borderedProminent) } }
-        } else if model.liveStand == .los, !model.zonderLive, model.stap == .live || model.stap == .klaar {
-            let kies = nl("Start Live opnieuw. Kies daarna één keer **RecLicht** bij Settings, Tempo & MIDI, Control Surface.", en: "Restart Live. Then choose **RecLicht** once under Settings, Tempo & MIDI, Control Surface.")
-            if model.scriptKlaar, model.netGekoppeld { stap(kies) }
-            else if model.scriptKlaar { stap(kies) { Button(nl("Opnieuw klaarzetten", en: "Install again")) { model.koppel() } } }
-            else if model.heeftLive {
-                stap(nl("Deze knop zet het script en de plugin klaar voor Live.", en: "This button installs the script and the plugin for Live.")) {
-                    Button(nl("Koppel met Ableton Live", en: "Connect Ableton Live")) { model.koppel() }.buttonStyle(.borderedProminent)
-                }
+        } else if r.stand == .los {
+            if r.daw.via == .script {
+                if !model.scriptKlaar {
+                    stap(nl("Deze knop zet het script en de plugin klaar voor Live.", en: "This button installs the script and the plugin for Live.")) {
+                        Button(nl("Koppel met Ableton Live", en: "Connect Ableton Live")) { model.koppel() }.buttonStyle(.borderedProminent)
+                    }
+                } else if model.netGekoppeld { stap(r.daw.stap) }
+                else { stap(r.daw.stap) { Button(nl("Opnieuw klaarzetten", en: "Install again")) { model.koppel() } } }
+            } else if r.ooit {
+                kader(nl("Start \(naam) opnieuw terwijl Rec-licht open staat.", en: "Restart \(naam) while Rec-licht is open.")) { Button(nl("Toon de stappen", en: "Show the steps")) { model.vergeet(r.daw) } }
             } else {
-                stap(nl("Ableton Live staat niet op deze Mac. Rec-licht werkt ook met andere muziekprogramma's, dat staat in de handleiding.", en: "Ableton Live is not on this Mac. Rec-licht works with other music software too, see the manual.")) {
-                    Button(nl("Zet de plugin klaar", en: "Install the plugin")) { model.koppel() }.buttonStyle(.borderedProminent)
-                    Button(nl("Overslaan", en: "Skip")) { model.geenLive() }
-                }
+                stap(r.daw.stap + (r.daw.via == .mackie && model.pluginKlaar ? nl(" Of zet de plugin **Rec-licht** op je masterspoor.", en: " Or put the plugin **Rec-licht** on your master track.") : ""))
             }
         }
     }

@@ -1,23 +1,27 @@
-// Rec-licht: plugin voor de masterbus. Toont een REC-bord en houdt je lampen rood tijdens een opname.
+// Rec-licht: plugin voor de masterbus (VST3 en Audio Unit). Toont een REC-bord en houdt je lampen rood tijdens een opname.
 //
 // Ableton Live vertelt aan geen enkele plugin dat het opneemt. Daarom luistert deze plugin naar het script
-// RecLicht in Live en naar de app Rec-licht in de menubalk. Andere programma's (Reaper, Cubase, Bitwig ...)
-// zeggen het wel zelf, daar is niets extra nodig. Het geluid gaat er altijd onveranderd door.
+// RecLicht in Live en naar de app Rec-licht in de menubalk. Veel andere programma's zeggen het wel zelf aan
+// een plugin, en dan is er niets extra nodig. Het geluid gaat er altijd onveranderd door.
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 
-/// Nederlands op een computer die Nederlands spreekt, anders Engels.
-bool& inHetNederlands();
+/// Na de installatie is alles Engels. In de plugin en in de app kies je zelf een taal, en de andere volgt.
+bool inHetNederlands();
 juce::String nl (const char* nederlands, const char* engels);
+void leesTaal();                               // gekozen in de app of in een andere plugin?
+void zetTaal (bool nederlands);
 
-/// Waar Home Assistant staat. De app, de plugin en het script in Live delen daarvoor een bestand.
+/// Waar Home Assistant staat, en in welke taal alles staat. De app, de plugin en het script in Live delen daarvoor een bestand.
 struct Huis
 {
     juce::String naam { "homeassistant.local" }, haak { "rec-licht" }, ip, ipVan; // ip: het laatst gevonden adres in cijfers, voor het script
+    juce::String taal { "en" };
     int poort = 8123;
 
     static juce::File bestand();
     static Huis lees();
+    static bool wijzig (const std::function<bool (Huis&)>&); // leest, wijzigt en bewaart in een keer. false = niet bewaard
     bool bewaar() const;                       // laat al de rest in het bestand staan
     bool zet (const juce::String&);            // zelfde regels als in de app, false = geen adres
     juce::String tekst() const { return poort == 8123 ? naam : naam + ":" + juce::String (poort); }
@@ -54,6 +58,7 @@ public:
     Nakijker::Stand volgensApp (const juce::String& adres) const; // niets = er draait geen app, kijk zelf
     void meldDaw (bool neemtOp) { dawOpname = neemtOp; dawTijd = juce::Time::getMillisecondCounter(); }
     int poort() const { return mijnPoort.load(); }
+    static juce::String gast();                // in welk programma zitten we?
 
 private:
     struct Bron { std::atomic<juce::int64> t { 0 }; std::atomic<int> waar { 0 }; std::atomic<bool> thuis { true }; };
@@ -71,7 +76,7 @@ private:
     std::atomic<int> mijnPoort { 0 }, appAntwoord { 0 };
     juce::CriticalSection slot;
     juce::String appAdres;
-    const juce::String id { juce::Uuid().toString() }, gastheer { juce::PluginHostType().getHostDescription() };
+    const juce::String id { juce::Uuid().toString() }, gastheer { gast() };
 };
 
 class RecLicht final : public juce::AudioProcessor

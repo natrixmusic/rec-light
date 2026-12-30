@@ -13,25 +13,31 @@ import SwiftUI
         let u = URL(filePath: map)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         let m = Model.een, ip = "192.168.1.20"
+        func rij(_ naam: String, _ s: DawStand, ooit: Bool = false) -> DawRij { DawRij(daw: Daw.alle.first { $0.naam == naam }!, stand: s, ooit: ooit) }
+        let live = [rij("Ableton Live", .gekoppeld)], los = [rij("Ableton Live", .los)]
         let standen: [(String, () -> Void)] = [
-            ("01-schijf", { m.toon(waar: .niets, live: false, klaar: false, thuis: nil, stap: .adres, adres: "homeassistant.local") }),
-            ("02-adres", { m.toon(waar: .niets, live: false, klaar: false, thuis: false, stap: .adres, adres: "homeassistant.local") }),
-            ("03-lampen", { m.toon(waar: .niets, live: false, klaar: false, thuis: true, stap: .lampen, adres: ip) }),
-            ("04-lampen-open", { m.toon(waar: .niets, live: false, klaar: false, thuis: true, stap: .lampen, lampenOpen: true, adres: ip) }),
-            ("05-live", { m.toon(waar: .niets, live: false, klaar: false, thuis: true, stap: .live, adres: ip) }),
-            ("06-live-herstart", { m.toon(waar: .niets, live: false, klaar: true, thuis: true, netGekoppeld: true, stap: .live, adres: ip) }),
-            ("07-geen-live", { m.toon(waar: .niets, live: false, klaar: false, thuis: true, stap: .live, heeftLive: false, adres: ip) }),
-            ("08-opstarten", { m.toon(waar: .niets, live: true, klaar: true, thuis: true, vraag: true, adres: ip) }),
-            ("09-klaar", { m.toon(waar: .niets, live: true, klaar: true, thuis: true, plugins: 1, adres: ip) }),
-            ("10-opname", { m.toon(waar: .arrangement, live: true, klaar: true, thuis: true, plugins: 1, adres: ip) }),
-            ("11-hand", { m.toon(waar: .hand, live: true, klaar: true, thuis: true, regel: MidiRegel(noot: false, kanaal: 0, nummer: 64), adres: ip) }),
-            ("12-geen-verbinding", { m.toon(waar: .session, live: true, oud: true, klaar: true, thuis: false, adres: ip) }),
-            ("13-na-update", { m.toon(waar: .niets, live: true, oud: true, vers: true, klaar: true, thuis: true, adres: ip) }),
-            ("14-live-dicht", { m.toon(waar: .niets, live: false, stand: .dicht, klaar: true, thuis: true, adres: ip) }),
-            ("15-zonder-live", { m.toon(waar: .midi, live: false, klaar: false, thuis: true, zonderLive: true, adres: ip) }),
+            ("01-schijf", { m.toon(los, klaar: false, plugin: false, thuis: nil, stap: .adres, adres: "homeassistant.local") }),
+            ("02-adres", { m.toon(los, klaar: false, plugin: false, thuis: false, stap: .adres, adres: "homeassistant.local") }),
+            ("03-lampen", { m.toon(los, klaar: false, plugin: false, stap: .lampen, adres: ip) }),
+            ("04-lampen-open", { m.toon(los, klaar: false, plugin: false, stap: .lampen, lampenOpen: true, adres: ip) }),
+            ("05-live", { m.toon(los, klaar: false, plugin: false, stap: .daw, adres: ip) }),
+            ("06-live-herstart", { m.toon(los, netGekoppeld: true, stap: .daw, adres: ip) }),
+            ("07-geen-live", { m.toon(klaar: false, plugin: false, stap: .daw, heeftLive: false, adres: ip) }),
+            ("08-opstarten", { m.toon(live, vraag: true, adres: ip) }),
+            ("09-klaar", { m.toon(live, adres: ip) }),
+            ("10-opname", { m.toon(waar: .arrangement, live, adres: ip) }),
+            ("11-hand", { m.toon(waar: .hand, live, regel: MidiRegel(noot: false, kanaal: 0, nummer: 64), adres: ip) }),
+            ("12-geen-verbinding", { m.toon(waar: .session, live, oud: true, thuis: false, adres: ip) }),
+            ("13-na-update", { m.toon(live, oud: true, vers: true, adres: ip) }),
+            ("14-live-dicht", { m.toon([rij("Ableton Live", .dicht, ooit: true)], adres: ip) }),
+            ("15-open-je-daw", { m.toon(klaar: false, stap: .daw, heeftLive: false, adres: ip) }),
+            ("16-logic", { m.toon([rij("Logic Pro", .los)], klaar: false, stap: .daw, heeftLive: false, adres: ip) }),
+            ("17-pro-tools", { m.toon([rij("Pro Tools", .los)], klaar: false, heeftLive: false, adres: ip) }),
+            ("18-pro-tools-opname", { m.toon(waar: .midi, wie: "Pro Tools", [rij("Pro Tools", .gekoppeld), rij("Ableton Live", .start, ooit: true)], adres: ip) }),
+            ("19-cubase-weg", { m.toon([rij("Cubase", .los, ooit: true)], klaar: false, heeftLive: false, adres: ip) }),
         ]
-        for taal in ["nl", "en"] {
-            Taal.nederlands = taal == "nl"
+        for taal in Taal.allCases {
+            Taal.nu = taal
             for donker in [false, true] {
                 for (naam, zet) in standen {
                     zet()
@@ -48,7 +54,7 @@ import SwiftUI
                     guard let b = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(r.width * 2), pixelsHigh: Int(r.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { continue }
                     b.size = r.size
                     v.cacheDisplay(in: r, to: b)
-                    try? b.representation(using: .png, properties: [:])?.write(to: u.appending(path: "app-\(taal)-\(naam)-\(donker ? "donker" : "licht").png"))
+                    try? b.representation(using: .png, properties: [:])?.write(to: u.appending(path: "app-\(taal.rawValue)-\(naam)-\(donker ? "donker" : "licht").png"))
                     w.close()
                 }
             }

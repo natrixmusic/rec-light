@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "")
-project(RecLicht VERSION 1.2.0 LANGUAGES C CXX)
+project(RecLicht VERSION 1.3.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC OBJCXX)
 endif()
@@ -15,6 +15,9 @@ else()
   FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.6 GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(JUCE)
 endif()
+if(APPLE)
+  include(juce-au.cmake)
+endif()
 
 juce_add_plugin(RecLicht
   PRODUCT_NAME "Rec-licht"
@@ -22,7 +25,7 @@ juce_add_plugin(RecLicht
   BUNDLE_ID me.natrix.reclicht.plugin
   PLUGIN_MANUFACTURER_CODE Ntrx
   PLUGIN_CODE Rlcm
-  FORMATS VST3
+  FORMATS VST3 AU
   VST3_CATEGORIES Fx Tools
   IS_SYNTH FALSE
   NEEDS_MIDI_INPUT FALSE
