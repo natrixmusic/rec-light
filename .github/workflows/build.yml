@@ -50,10 +50,10 @@ jobs:
 
   proef:
     needs: mac
-    strategy: { fail-fast: false, matrix: { mac: [macos-15, macos-15-intel, macos-26] } }
+    strategy: { fail-fast: false, matrix: { mac: [macos-15, macos-15-intel, macos-26-intel] } }
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 20
-    steps:
+    steps: &proef
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
@@ -72,6 +72,12 @@ jobs:
       - name: Het venster met een echte muis
         if: matrix.mac != 'macos-15-intel'
         run: swiftc -O hulp/muis.swift -o muis && python3 hulp/proef_venster.py /Applications/Rec-licht.app venster ./muis gewoon 0 120 muis
+
+  proef-macos-26: # op Apple silicon heeft GitHub soms geen Mac met macOS 26 vrij, daarom wacht de download er niet op
+    needs: mac
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps: *proef
 
   reaper:
     needs: mac
