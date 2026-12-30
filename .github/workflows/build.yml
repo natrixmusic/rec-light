@@ -44,7 +44,7 @@ jobs:
       - name: Foto's
         run: uit/Rec-licht.app/Contents/MacOS/Rec-licht --foto foto && cp plugin-uit/foto/*.png foto/
       - uses: actions/upload-artifact@v4
-        with: { name: Rec-licht, path: "uit/Rec-licht.dmg\nuit/Rec-licht-vst3.zip" }
+        with: { name: Rec-licht, path: "uit/Rec-licht.dmg\nuit/Rec-licht-plugins.zip" }
       - uses: actions/upload-artifact@v4
         with: { name: foto, path: foto }
 
@@ -73,9 +73,26 @@ jobs:
         if: matrix.mac != 'macos-15-intel'
         run: swiftc -O hulp/muis.swift -o muis && python3 hulp/proef_venster.py /Applications/Rec-licht.app venster ./muis gewoon 0 120 muis
 
+  reaper:
+    needs: mac
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Rec-licht, path: in }
+      - name: Een echte Reaper neemt op
+        run: |
+          hdiutil attach in/Rec-licht.dmg -nobrowse -quiet; ditto "/Volumes/Rec-licht/Rec-licht.app" /Applications/Rec-licht.app; hdiutil detach /Volumes/Rec-licht -quiet
+          brew install --cask reaper; xattr -dr com.apple.quarantine /Applications/REAPER.app || true
+          python3 hulp/proef_reaper.py /Applications/Rec-licht.app reaper
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: reaper, path: reaper }
+
   uitgave:
     if: github.ref == 'refs/heads/main'
-    needs: [home-assistant, mac, proef]
+    needs: [home-assistant, mac, proef, reaper]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
@@ -86,5 +103,5 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V="v$(cat VERSIE)"; if gh release view "$V" > /dev/null 2>&1; then echo "$V staat er al"; exit 0; fi
-          { cat .github/uitgave.md; echo; echo '```'; (cd uit && sha256sum Rec-licht.dmg Rec-licht-vst3.zip); echo '```'; } > tekst.md
-          gh release create "$V" uit/Rec-licht.dmg uit/Rec-licht-vst3.zip --target "$GITHUB_SHA" --title "Rec-licht $(cat VERSIE)" --notes-file tekst.md
+          { cat .github/uitgave.md; echo; echo '```'; (cd uit && sha256sum Rec-licht.dmg Rec-licht-plugins.zip); echo '```'; } > tekst.md
+          gh release create "$V" uit/Rec-licht.dmg uit/Rec-licht-plugins.zip --target "$GITHUB_SHA" --title "Rec-licht $(cat VERSIE)" --notes-file tekst.md
