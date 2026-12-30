@@ -18,19 +18,21 @@ for v, p in (('Live 11.3.4', '/bestaat/niet'), ('Live 12.4.5', str(ul.parent) + 
     (m / 'Library.cfg').write_text('<Ableton><ContentLibrary><UserLibrary><LibraryProject Id="0"><ProjectName Value="User Library" /><ProjectPath Value="%s" /></LibraryProject></UserLibrary></ContentLibrary></Ableton>' % p)
 subprocess.run(['xattr', '-w', '-r', 'com.apple.quarantine', '0081;00000000;Safari;', APP + '/Contents/Resources'], check=False) # alsof het gedownload is
 u = subprocess.run([BIN, '--proef'], capture_output=True, text=True, timeout=60); print(u.stdout, u.stderr[-600:])
-sc = ul / 'Remote Scripts/RecLicht'; pl = thuis / 'Library/Audio/Plug-Ins/VST3/Rec-licht.vst3'
+sc = ul / 'Remote Scripts/RecLicht'; pl = thuis / 'Library/Audio/Plug-Ins/VST3/Rec-licht.vst3'; au = thuis / 'Library/Audio/Plug-Ins/Components/Rec-licht.component'
 t('script staat in de juiste User Library', (sc / 'rec_licht.py').exists() and (sc / '__init__.py').exists(), list(ul.rglob('*')))
 t('plugin staat in de VST3-map', (pl / 'Contents/MacOS/Rec-licht').exists() or pathlib.Path('/Library/Audio/Plug-Ins/VST3/Rec-licht.vst3').exists())
-t('geen downloadvlag meer', not subprocess.run(['xattr', '-lr', str(pl), str(sc)], capture_output=True, text=True).stdout.count('quarantine'))
-t('handtekening van de plugin klopt', subprocess.run(['codesign', '--verify', '--strict', str(pl)], capture_output=True).returncode == 0)
+t('Audio Unit staat in de Components-map', (au / 'Contents/MacOS/Rec-licht').exists())
+t('geen downloadvlag meer', not subprocess.run(['xattr', '-lr', str(pl), str(au), str(sc)], capture_output=True, text=True).stdout.count('quarantine'))
+t('handtekening van de plugins klopt', all(subprocess.run(['codesign', '--verify', '--strict', str(p)], capture_output=True).returncode == 0 for p in (pl, au)))
 print('mee opstarten op de bouwserver:', 'ja' if 'start mee: 1' in u.stdout else 'nee, dat kan hier niet nagekeken worden')
 # alsof er nog een vorige versie staat: de app vernieuwt plugin en script zelf bij het opstarten
 import plistlib
 pl_echt = pl if pl.exists() else pathlib.Path('/Library/Audio/Plug-Ins/VST3/Rec-licht.vst3'); info = pl_echt / 'Contents/Info.plist'; vers = plistlib.loads(info.read_bytes())['CFBundleShortVersionString']; tekst = (sc / 'rec_licht.py').read_text()
-info.write_bytes(plistlib.dumps(dict(plistlib.loads(info.read_bytes()), CFBundleShortVersionString='1.0.0'))); (sc / 'rec_licht.py').write_text(tekst.replace("VERSIE = '", "VERSIE = '0."))
+shutil.rmtree(au); info.write_bytes(plistlib.dumps(dict(plistlib.loads(info.read_bytes()), CFBundleShortVersionString='1.0.0'))); (sc / 'rec_licht.py').write_text(tekst.replace("VERSIE = '", "VERSIE = '0."))
 def voorkeur(k): return subprocess.run(['defaults', 'read', 'me.natrix.reclicht', k], capture_output=True, text=True).stdout.strip()
 app = subprocess.Popen([BIN], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE); time.sleep(5); t('app draait', app.poll() is None, app.stderr.read() if app.poll() is not None else '')
 t('oude plugin en script vanzelf vernieuwd', (sc / 'rec_licht.py').read_text() == tekst and plistlib.loads(info.read_bytes())['CFBundleShortVersionString'] == vers and subprocess.run(['codesign', '--verify', '--strict', str(pl_echt)], capture_output=True).returncode == 0, vers)
+t('en de Audio Unit, die er vroeger niet was, staat er nu bij', (au / 'Contents/MacOS/Rec-licht').exists())
 tw = subprocess.run([BIN], capture_output=True, timeout=20); t('een tweede app sluit zichzelf', tw.returncode == 0 and app.poll() is None)
 t('nieuw op deze Mac: Home Assistant gevonden, en hij start niet ongevraagd mee op', voorkeur('ooitThuis') == '1' and voorkeur('startMee') == '' and voorkeur('lampen') == '', [voorkeur(k) for k in ('ooitThuis', 'startMee', 'lampen')])
 # het echte script, zoals het geplaatst is
@@ -54,12 +56,26 @@ loop(16); t('na 15 seconden herhaald', len(post) == n + 2, len(post) - n)
 song.record_mode = False; loop(1.0); t('opname gestopt: uit', post[-1][1]['recording'] is False and len(post) == n + 3, post[n:])
 try:
     import mido
-    uit = mido.open_output(next(p for p in mido.get_output_names() if 'Rec-licht' in p)); n = len(post)
+    uit, terug, huit, hterug = mido.open_output('Rec-licht'), mido.open_input('Rec-licht'), mido.open_output('Rec-licht HUI'), mido.open_input('Rec-licht HUI'); n = len(post)
+    def antwoord(poort, s=1.0):
+        e = time.time() + s
+        while time.time() < e:
+            m = poort.poll()
+            if m: return m
+            time.sleep(.01)
     uit.send(mido.Message('note_on', note=95, velocity=127)); time.sleep(1); t('Mackie Control: rood', len(post) == n + 1 and post[-1][1]['source'] == 'midi', post[n:])
     uit.send(mido.Message('note_on', note=95, velocity=0)); time.sleep(1); t('Mackie Control: uit', post[-1][1]['recording'] is False)
     uit.send(mido.Message('sysex', data=[0x7F, 0x7F, 6, 6])); time.sleep(1); t('MMC Record Strobe: rood', post[-1][1]['recording'] is True)
     uit.send(mido.Message('sysex', data=[0x7F, 0x7F, 6, 1])); time.sleep(1); t('MMC Stop: uit', post[-1][1]['recording'] is False)
-except (StopIteration, ImportError, OSError) as e: print('MIDI niet getest op deze bouwserver:', repr(e))
+    uit.send(mido.Message('sysex', data=[0, 0, 0x66, 0x14, 0])); a = antwoord(terug); t('een DAW vraagt wie er is: een Mackie Control', a and a.type == 'sysex' and a.data[:5] == (0, 0, 0x66, 0x14, 1) and len(a.data) == 16, a)
+    n = len(post); huit.send(mido.Message('note_on', note=0, velocity=0)); a = antwoord(hterug); t('HUI: antwoord op de ping van Pro Tools', a and (a.type, a.note, a.velocity) == ('note_on', 0, 127), a)
+    def lampje(poort, aan): huit.send(mido.Message('control_change', control=0x0C, value=0x0E)); huit.send(mido.Message('control_change', control=0x2C, value=poort + (0x40 if aan else 0)))
+    for k in range(8): lampje(5, k % 2 == 0); time.sleep(.4)
+    t('HUI: Record knippert, dus nog niet rood', len(post) == n, post[n:])
+    lampje(4, True); lampje(5, True); time.sleep(1.6); t('HUI: Record brandt, dus rood', len(post) == n + 1 and post[-1][1]['recording'] is True and post[-1][1]['source'] == 'midi', post[n:])
+    lampje(5, False); lampje(4, False); lampje(3, True); time.sleep(.6); t('HUI: gestopt, dus uit', post[-1][1]['recording'] is False and len(post) == n + 2, post[n:])
+    t('en op de poort van Mackie wordt een ping niet beantwoord', (uit.send(mido.Message('note_on', note=0, velocity=0)), antwoord(terug, .5))[1] is None)
+except (ImportError, OSError) as e: t('MIDI getest', False, repr(e))
 # het adres wijzigen in de plugin, terwijl de app draait: een naam en een andere poort
 srv2 = HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv2.serve_forever, daemon=True).start()
 srv.shutdown(); srv.server_close(); inst.write_text(json.dumps({'home_assistant': 'localhost', 'poort': srv2.server_port, 'webhook': 'ander', 'ip': '', 'ip_van': ''})); loop(4)

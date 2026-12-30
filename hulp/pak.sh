@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 VERSIE="$(cat VERSIE)"; BOUW="${1:-1}"; APP="uit/Rec-licht.app"; R="$APP/Contents/Resources"
 rm -rf uit && mkdir -p "$APP/Contents/MacOS" "$R"
 cp app/.build/samen/RecLicht "$APP/Contents/MacOS/Rec-licht"
-ditto plugin-uit/Rec-licht.vst3 "$R/Rec-licht.vst3"
+for p in Rec-licht.vst3 Rec-licht.component; do ditto "plugin-uit/$p" "$R/$p"; done
 mkdir "$R/RecLicht" && cp ableton/RecLicht/*.py "$R/RecLicht/"
 cp hulp/icoon.icns "$R/"
 cp LICENSE "$R/LICENSE.txt"
@@ -37,13 +37,13 @@ echo '"NSLocalNetworkUsageDescription" = "Rec-licht tells your Home Assistant wh
 echo '"NSLocalNetworkUsageDescription" = "Rec-licht vertelt je Home Assistant dat je opneemt, zodat je lampen rood worden.";' > "$R/nl.lproj/InfoPlist.strings"
 plutil -lint "$APP/Contents/Info.plist" "$R"/*.lproj/InfoPlist.strings
 xattr -cr "$APP"
-codesign --force --sign - --timestamp=none "$R/Rec-licht.vst3"
+for p in Rec-licht.vst3 Rec-licht.component; do codesign --force --sign - --timestamp=none "$R/$p"; done
 codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 lipo -archs "$APP/Contents/MacOS/Rec-licht"
 ditto "$R/Rec-licht.vst3" uit/Rec-licht.vst3
-mkdir uit/zip && ditto uit/Rec-licht.vst3 uit/zip/Rec-licht.vst3 && cp LICENSE uit/zip/LICENSE.txt
-(cd uit/zip && ditto -c -k . ../Rec-licht-vst3.zip) && rm -r uit/zip
+mkdir uit/zip && for p in Rec-licht.vst3 Rec-licht.component; do ditto "$R/$p" "uit/zip/$p"; done && cp LICENSE uit/zip/LICENSE.txt
+(cd uit/zip && ditto -c -k . ../Rec-licht-plugins.zip) && rm -r uit/zip
 dmgbuild -s hulp/dmg.py "Rec-licht" "uit/Rec-licht.dmg"
 hdiutil verify "uit/Rec-licht.dmg" | tail -1
 ls -la uit
