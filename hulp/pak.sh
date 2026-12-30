@@ -1,0 +1,49 @@
+#!/bin/bash
+# Maakt Rec-licht.app en de DMG. Verwacht de plugin in plugin-uit/ en de app van hulp/bouw_app.sh.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+VERSIE="$(cat VERSIE)"; BOUW="${1:-1}"; APP="uit/Rec-licht.app"; R="$APP/Contents/Resources"
+rm -rf uit && mkdir -p "$APP/Contents/MacOS" "$R"
+cp app/.build/samen/RecLicht "$APP/Contents/MacOS/Rec-licht"
+ditto plugin-uit/Rec-licht.vst3 "$R/Rec-licht.vst3"
+mkdir "$R/RecLicht" && cp ableton/RecLicht/*.py "$R/RecLicht/"
+cp hulp/icoon.icns "$R/"
+cp LICENSE "$R/LICENSE.txt"
+cat > "$APP/Contents/Info.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Rec-licht</string>
+<key>CFBundleDisplayName</key><string>Rec-licht</string>
+<key>CFBundleIdentifier</key><string>me.natrix.reclicht</string>
+<key>CFBundleExecutable</key><string>Rec-licht</string>
+<key>CFBundleIconFile</key><string>icoon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>$VERSIE</string>
+<key>CFBundleVersion</key><string>$BOUW</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>nl</string></array>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSUIElement</key><true/>
+<key>LSMultipleInstancesProhibited</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSHumanReadableCopyright</key><string>© 2026 natrixmusic, AGPL-3.0</string>
+<key>NSLocalNetworkUsageDescription</key><string>Rec-licht tells your Home Assistant when you are recording, so your lights turn red.</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+</dict></plist>
+P
+mkdir "$R/en.lproj" "$R/nl.lproj"
+echo '"NSLocalNetworkUsageDescription" = "Rec-licht tells your Home Assistant when you are recording, so your lights turn red.";' > "$R/en.lproj/InfoPlist.strings"
+echo '"NSLocalNetworkUsageDescription" = "Rec-licht vertelt je Home Assistant dat je opneemt, zodat je lampen rood worden.";' > "$R/nl.lproj/InfoPlist.strings"
+plutil -lint "$APP/Contents/Info.plist" "$R"/*.lproj/InfoPlist.strings
+xattr -cr "$APP"
+codesign --force --sign - --timestamp=none "$R/Rec-licht.vst3"
+codesign --force --sign - --timestamp=none "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
+lipo -archs "$APP/Contents/MacOS/Rec-licht"
+ditto "$R/Rec-licht.vst3" uit/Rec-licht.vst3
+mkdir uit/zip && ditto uit/Rec-licht.vst3 uit/zip/Rec-licht.vst3 && cp LICENSE uit/zip/LICENSE.txt
+(cd uit/zip && ditto -c -k . ../Rec-licht-vst3.zip) && rm -r uit/zip
+dmgbuild -s hulp/dmg.py "Rec-licht" "uit/Rec-licht.dmg"
+hdiutil verify "uit/Rec-licht.dmg" | tail -1
+ls -la uit

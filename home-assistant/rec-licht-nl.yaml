@@ -1,0 +1,156 @@
+blueprint:
+  name: "Rec-licht: rood licht tijdens een opname"
+  description: >-
+    Zet je lampen rood zolang Ableton Live opneemt, en daarna terug zoals ze stonden.
+    Werkt samen met de gratis app Rec-licht voor de Mac.
+
+
+    Testen? Bewaar eerst en kies *Acties uitvoeren* in het menu met de drie puntjes: de lampen worden rood en gaan vanzelf terug.
+
+
+    [Downloaden en handleiding](https://github.com/natrixmusic/rec-light/blob/main/LEESMIJ.md)
+  domain: automation
+  author: natrixmusic
+  source_url: https://github.com/natrixmusic/rec-light/blob/main/home-assistant/rec-licht-nl.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    lights:
+      name: Lampen
+      description: Welke lampen worden rood? Kies de lampen zelf en geen hele Hue-kamer, dan gaat elke lamp terug naar haar eigen kleur. Een slimme stekker mag ook, bijvoorbeeld met een REC-bord eraan. Die gaat gewoon aan.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+            - domain: switch
+    color:
+      name: Kleur
+      description: Lampen die geen kleur kunnen, gaan gewoon aan.
+      default: [255, 0, 0]
+      selector:
+        color_rgb:
+    brightness:
+      name: Helderheid
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    advanced:
+      name: Geavanceerd
+      icon: mdi:tune
+      description: Dit laat je normaal zoals het is.
+      collapsed: true
+      input:
+        webhook_id:
+          name: Webhook-ID
+          description: Moet hetzelfde zijn als in de app Rec-licht. Luistert enkel op je eigen netwerk.
+          default: rec-licht
+          selector:
+            text:
+        silence:
+          name: Terug na zoveel stilte
+          description: De Mac herhaalt zijn seintje om de 15 seconden. Komt er zo lang niets, dan gaan de lampen vanzelf terug.
+          default: 45
+          selector:
+            number:
+              min: 20
+              max: 600
+              unit_of_measurement: s
+
+mode: restart
+max_exceeded: silent
+
+triggers:
+  - trigger: webhook
+    webhook_id: !input webhook_id
+    allowed_methods: [POST]
+    local_only: true
+    id: message
+  - trigger: state # een lamp die tijdens een opname weer stroom krijgt
+    entity_id: !input lights
+    from: unavailable
+    id: power
+
+variables:
+  chosen: !input lights
+  color: !input color
+  brightness: !input brightness
+  silence: !input silence
+  everything: "{{ expand(chosen) | map(attribute='entity_id') | unique | list }}"
+  saved: "{{ 'rec_licht_' ~ this.entity_id.split('.')[1] if this else 'rec_licht' }}"
+  # Er wacht nog een ronde, dus er loopt een opname.
+  busy: "{{ this is mapping and this.attributes.current | default(0) | int(0) > 0 }}"
+  recording: >-
+    {% if trigger.platform is not defined or trigger.platform is none %}{{ true }}
+    {%- elif trigger.id == 'power' %}{{ busy }}
+    {%- else %}{% set j = trigger.json | default({}) %}{{ (j if j is mapping else {}).get('recording', false) | bool(false) }}
+    {%- endif %}
+
+conditions:
+  - condition: template
+    value_template: "{{ recording or busy }}"
+
+actions:
+  - if: "{{ recording }}"
+    then:
+      - if: "{{ not busy }}"
+        then:
+          - action: scene.create
+            continue_on_error: true
+            data:
+              scene_id: "{{ saved }}"
+              snapshot_entities: "{{ everything | reject('is_state', 'unavailable') | list }}"
+      # Eerst alles, daarna enkel wat niet meer rood is. Zo gaat er niets dubbel weg, en wordt een lamp die
+      # iemand omzette of die net weer stroom kreeg, opnieuw rood.
+      - variables:
+          todo: >-
+            {% set ns = namespace(l=[]) %}
+            {% for e in everything if not is_state(e, 'unavailable') %}
+              {% set c = state_attr(e, 'rgb_color') %}
+              {% set colorful = state_attr(e, 'supported_color_modes') | default([], true) | select('in', ['hs', 'rgb', 'rgbw', 'rgbww', 'xy']) | list | count > 0 %}
+              {% set wrong = colorful and (c is none or (c[0] - color[0]) | abs + (c[1] - color[1]) | abs + (c[2] - color[2]) | abs > 90) %}
+              {% if not busy or not is_state(e, 'on') or wrong %}{% set ns.l = ns.l + [e] %}{% endif %}
+            {% endfor %}
+            {{ ns.l }}
+      - parallel:
+          - if: "{{ todo | select('match', 'light[.]') | list | count > 0 }}"
+            then:
+              - action: light.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: "{{ todo | select('match', 'light[.]') | list }}"
+                data:
+                  rgb_color: "{{ color }}"
+                  brightness_pct: "{{ brightness | int }}"
+          - if: "{{ todo | reject('match', 'light[.]') | list | count > 0 }}"
+            then:
+              - action: homeassistant.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: "{{ todo | reject('match', 'light[.]') | list }}"
+      - delay:
+          seconds: "{{ silence | int }}"
+
+  # De opname is gestopt, of het is te lang stil: alles terug.
+  - variables:
+      known: "{{ state_attr('scene.' ~ saved, 'entity_id') or [] }}"
+      unknown: "{{ everything | reject('in', known) | list }}"
+  - if: "{{ known | count > 0 }}"
+    then:
+      - action: scene.turn_on
+        continue_on_error: true
+        target:
+          entity_id: "{{ 'scene.' ~ saved }}"
+  - if: "{{ unknown | count > 0 }}" # had geen stroom toen de opname begon
+    then:
+      - action: homeassistant.turn_off
+        continue_on_error: true
+        target:
+          entity_id: "{{ unknown }}"
+  - action: scene.delete
+    continue_on_error: true
+    target:
+      entity_id: "{{ 'scene.' ~ saved }}"
