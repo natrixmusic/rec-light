@@ -3,35 +3,44 @@ import Kern
 import ServiceManagement
 import SwiftUI
 
+/// Een muziekprogramma in het paneel.
+struct DawRij: Identifiable, Equatable {
+    let daw: Daw, stand: DawStand
+    var ooit = false // was al eens gekoppeld
+    var id: String { daw.naam }
+}
+
 @MainActor final class Model: ObservableObject {
     static let een = Model()
 
     @Published private(set) var waar = Waar.niets
-    @Published private(set) var live = false            // het script in Live leeft
-    @Published private(set) var scriptOud = false
+    @Published private(set) var wie: String?            // welk programma neemt er op?
+    @Published private(set) var rijen: [DawRij] = []
+    @Published private(set) var scriptOud = false       // Live draait nog een oude versie van het script
     @Published private(set) var scriptKlaar = false     // het script staat op zijn plaats
     @Published private(set) var scriptVers = false      // en het is de nieuwste versie
-    @Published private(set) var liveStand = LiveStand.los
-    @Published private(set) var plugins = 0
+    @Published private(set) var pluginKlaar = false     // de plugin staat op haar plaats
     @Published private(set) var thuis: Bool?            // nil = nog niet geprobeerd
     @Published private(set) var leert = false
     @Published private(set) var regel: MidiRegel? { didSet { bewaarRegel() } }
     @Published private(set) var midiKlaar = false
-    @Published private(set) var inst = Instellingen()
+    @Published private(set) var inst = Instellingen() { didSet { Taal.nu = inst.spreekt } }
     @Published private(set) var startMee = false
     @Published private(set) var netGekoppeld = false
     @Published private(set) var stap = Stap.klaar       // wat er de eerste keer nog moet gebeuren
     @Published private(set) var lampenOpen = false      // de pagina in Home Assistant is geopend
     @Published private(set) var heeftLive = true
-    @Published private(set) var zonderLive = false      // werkt met een ander muziekprogramma
     @Published private(set) var vraagOpstarten = false
     @Published var melding: String?
 
-    private var t = Toestand(), v = Verzender(), m = MidiOpname()
+    private var t = Toestand(), v = Verzender(), m = MidiOpname(), hui = Hui()
     private var lijn: Lijn?, midi: Midi?, klok: Timer?, poorten: [UInt16: Double] = [:]
-    private var gelezen: Date?, liveSinds: Double?, gekeken = 0.0
+    private var gelezen: Date?, gekeken = 0.0, live = false
+    private var open: [Daw] = [], sinds: [String: Double] = [:], gehoord: [String: Double] = [:], gegroet: Set<String> = [], dawsGekeken = 0.0
+    private var paneelVan: Daw? // het programma dat het opnamelampje op ons bedieningspaneel aanzette
     var paneelOpen = false
     private let bewaarplaats = UserDefaults.standard
+    private var ooit: Set<String> = [] { didSet { if ooit != oldValue { bewaarplaats.set(ooit.sorted(), forKey: "gekoppeld") } } }
     var instellingenBestand = Inrichten.instellingen
     private var nu: Double { ProcessInfo.processInfo.systemUptime }
 
@@ -40,13 +49,18 @@ import SwiftUI
         lijn = Lijn(poort: Poort.app) { [weak self] d, p in self?.hoor(d, p) }
         guard lijn != nil else { return false }
         kijkInstellingen()
+        ooit = Set(bewaarplaats.stringArray(forKey: "gekoppeld") ?? [])
+        if bewaarplaats.bool(forKey: "ooitGekoppeld") { ooit.insert(Daw.live.naam) } // zo heette het tot en met versie 1.2
         if let d = bewaarplaats.data(forKey: "midi"), let r = try? JSONDecoder().decode(MidiRegel.self, from: d) { regel = r; m.regel = r }
-        let mi = Midi { [weak self] b, eigen in self?.hoorMidi(b, eigen) }
+        let mi = Midi { [weak self] b, van in self?.hoorMidi(b, van) }
         mi.begin(); mi.toestellen = regel != nil
         midi = mi; midiKlaar = mi.klaar
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] n in
-            let id = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? ""
-            if id.hasPrefix("com.ableton.live") { MainActor.assumeIsolated { self?.liveIsDicht() } }
+        let c = NSWorkspace.shared.notificationCenter
+        c.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.kijkDaws() } }
+        c.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let d = Daw.herken(id: a?.bundleIdentifier, naam: a?.localizedName)
+            MainActor.assumeIsolated { if let d { self?.isDicht(d) } }
         }
         let k = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tik() } }
         k.tolerance = 0.15
@@ -59,7 +73,10 @@ import SwiftUI
                 for s in ["lampen", "startMee"] where d.object(forKey: s) == nil { d.set(true, forKey: s) }
             }
             if !startMee, SMAppService.mainApp.status != .requiresApproval, bewaarplaats.bool(forKey: "startMee") { zetStartMee(true, stil: true) } // na een update kan macOS het vergeten zijn
-            if Inrichten.verouderd { koppel(); bewaarplaats.set(true, forKey: "ooitGekoppeld") } // RecLicht is dan al gekozen in Live
+            if Inrichten.verouderd {
+                if Inrichten.scriptStaat != nil { ooit.insert(Daw.live.naam) } // RecLicht is dan al gekozen in Live
+                koppel()
+            }
         }
         kijkScript(); tik(); kijkThuis()
         return true
@@ -80,22 +97,93 @@ import SwiftUI
     private func hoor(_ d: Data, _ poort: UInt16) {
         guard let s = Seintje(d) else { return }
         t.hoor(s, nu: nu)
-        if s.van == "plugin" { let nieuw = poorten[poort] == nil; poorten[poort] = nu; if nieuw { lijn?.stuur(seintje(), naar: poort) } }
+        if s.van == "plugin" { let nieuw = poorten[poort] == nil; poorten[poort] = nu; if nieuw { lijn?.stuur(seintje(), naar: poort); kijkDaws() } }
         herteken()
     }
-    private func hoorMidi(_ b: MidiBericht, _ eigen: Bool) {
-        if leert { if let r = MidiRegel(leer: b) { leert = false; m.regel = r; m.zet(false); regel = r; melding = nl("Geleerd: ", en: "Learned: ") + r.tekst }; return }
-        m.verwerk(b, eigenPoort: eigen)
-        t.midi = m.aan
+
+    // MARK: MIDI
+
+    private func hoorMidi(_ b: MidiBericht, _ van: Midi.Van) {
+        switch van {
+        case .hui:
+            if let a = hui.verwerk(b, nu: nu) { midi?.stuur(a, van); hoorDaw(.hui) } // enkel de ping bewijst dat het programma er is
+            if hui.wacht(nu) { DispatchQueue.main.asyncAfter(deadline: .now() + Hui.vast + 0.02) { [weak self] in self?.kijkPaneel() } } // knippert het, of brandt het?
+        case .mackie:
+            hoorDaw(.mackie)
+            m.verwerk(b, eigenPoort: true)
+        case .toestel:
+            if leert { if let r = MidiRegel(leer: b) { leert = false; m.regel = r; m.zet(false); regel = r; melding = nl("Geleerd: ", en: "Learned: ") + r.tekst }; return }
+            m.verwerk(b, eigenPoort: false)
+        }
+        kijkPaneel()
+    }
+    private func kijkPaneel() {
+        let aan = m.aan || hui.opname(nu)
+        guard aan != t.midi else { return }
+        paneelVan = !aan ? nil : m.paneel ? afzender(.mackie) : m.aan ? nil : afzender(.hui)
+        t.midi = aan
         herteken()
     }
-    private func liveIsDicht() { m.zet(false); t.midi = false; herteken() } // een vergeten MIDI-stand mag niet rood blijven
+    private func hoorDaw(_ via: Daw.Via) {
+        if afzender(via) == nil, nu - dawsGekeken > 0.5 { kijkDaws() } // net opgestart
+        guard let d = afzender(via) else { return }
+        let nieuw = gehoord[d.naam] == nil
+        gehoord[d.naam] = nu
+        if nieuw { kijkDaws() }
+    }
+    /// Welk programma stuurt er naar ons paneel? MIDI vertelt dat niet. Staat er maar een open, dan is het dat. Anders wat vooraan staat, of wat het laatst opende.
+    private func afzender(_ via: Daw.Via) -> Daw? {
+        let k = open.filter { $0.via == via }
+        if k.count > 1, let a = NSWorkspace.shared.frontmostApplication, let d = Daw.herken(id: a.bundleIdentifier, naam: a.localizedName), k.contains(d) { return d }
+        return k.max { sinds[$0.naam] ?? 0 < sinds[$1.naam] ?? 0 }
+    }
+    private func isDicht(_ d: Daw) {
+        if paneelVan == d || (paneelVan == nil && !open.contains { $0 != d }) { m.zet(false); hui.leeg(); kijkPaneel() } // een vergeten lampje mag niet rood blijven
+        kijkDaws()
+    }
+
+    // MARK: welke programma's staan er open?
+
+    private func kijkDaws() {
+        let n = nu
+        dawsGekeken = n
+        let vensters = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        let draait = vensters.compactMap { Daw.herken(id: $0.bundleIdentifier, naam: $0.localizedName) }
+        let gasten = draait.filter { $0.via == .mackie || $0.via == .plugin } // programma's die onze plugin kunnen openen
+        let plug = t.plugins(n).compactMap { p in Daw.herken(id: nil, naam: p.bron) ?? (gasten.count == 1 ? gasten[0] : nil) }
+        var lijst: [Daw] = live ? [.live] : []
+        for d in plug + draait where !lijst.contains(d) { lijst.append(d) }
+        open = lijst
+        sinds = Dictionary(uniqueKeysWithValues: lijst.map { ($0.naam, sinds[$0.naam] ?? n) })
+        gehoord = gehoord.filter { sinds[$0.key] != nil }
+        gegroet.formIntersection(sinds.keys)
+        func leeft(_ d: Daw) -> Bool {
+            switch d.via {
+            case .script: return live
+            case .hui: return gehoord[d.naam].map { n - $0 < 5 } ?? false
+            case .mackie: return gehoord[d.naam] != nil || plug.contains(d)
+            case .plugin: return plug.contains(d)
+            }
+        }
+        let levend = lijst.filter(leeft)
+        ooit.formUnion(levend.map(\.naam))
+        for d in lijst where d.via == .mackie && !levend.contains(d) && n - sinds[d.naam]! > 20 && gegroet.insert(d.naam).inserted { midi?.stuur(Mackie.hallo, .mackie) } // stond het programma al open voor ons? Dan melden we ons nog eens
+        let bekend = Daw.alle.filter { ooit.contains($0.naam) }
+        let tonen = !lijst.isEmpty ? lijst : !bekend.isEmpty ? bekend : heeftLive ? [.live] : []
+        let r = tonen.map { d -> DawRij in
+            let o = ooit.contains(d.naam)
+            return DawRij(daw: d, stand: DawStand(leeft: levend.contains(d), ooit: o, klaar: d.via != .script || scriptKlaar, open: sinds[d.naam].map { n - $0 }), ooit: o)
+        }
+        if rijen != r { rijen = r }
+    }
+
+    // MARK: elke seconde
 
     private func tik() {
         poorten = poorten.filter { nu - $0.value < Toestand.geduld }
         kijkInstellingen()
         herteken()
-        kijkLive()
+        kijkDaws()
         kijkStap()
         if paneelOpen, thuis == false, nu - gekeken > 4 { kijkThuis() } // net toegelaten op het netwerk, of Home Assistant start nog op
         zeg()
@@ -103,35 +191,27 @@ import SwiftUI
     private func kijkStap() {
         let d = bewaarplaats
         if thuis == true, !d.bool(forKey: "ooitThuis") { d.set(true, forKey: "ooitThuis") }
-        let z = d.bool(forKey: "zonderLive")
-        if zonderLive != z { zonderLive = z }
-        let s = Stap(ooitThuis: d.bool(forKey: "ooitThuis"), lampen: d.bool(forKey: "lampen"), live: live || z || d.bool(forKey: "ooitGekoppeld"))
+        let s = Stap(ooitThuis: d.bool(forKey: "ooitThuis"), lampen: d.bool(forKey: "lampen"), daw: !ooit.isEmpty || d.bool(forKey: "zonderLive"))
         if stap != s { stap = s }
         let v = s == .klaar && !startMee && d.object(forKey: "startMee") == nil && !Inrichten.nogNietGeinstalleerd
         if vraagOpstarten != v { vraagOpstarten = v }
     }
-    private func kijkLive() {
-        let open = NSWorkspace.shared.runningApplications.contains { ($0.bundleIdentifier ?? "").hasPrefix("com.ableton.live") }
-        if !open { liveSinds = nil } else if liveSinds == nil { liveSinds = nu }
-        if live, !bewaarplaats.bool(forKey: "ooitGekoppeld") { bewaarplaats.set(true, forKey: "ooitGekoppeld") }
-        let s = LiveStand(leeft: live, ooit: bewaarplaats.bool(forKey: "ooitGekoppeld"), scriptKlaar: scriptKlaar, open: liveSinds.map { nu - $0 })
-        if liveStand != s { liveStand = s }
-    }
-    /// De plugin kan het adres ook wijzigen, achter haar tandwieltje.
+    /// De plugin kan het adres en de taal ook wijzigen, achter haar tandwieltje.
     private func kijkInstellingen() {
         let d = (try? FileManager.default.attributesOfItem(atPath: instellingenBestand.path))?[.modificationDate] as? Date
         guard d != gelezen else { return }
         gelezen = d
         let nieuw = Instellingen.lees(instellingenBestand), ander = nieuw.haak != inst.haak
-        if nieuw != inst { inst = nieuw }
+        if nieuw != inst { if nieuw.taal != inst.taal { melding = nil }; inst = nieuw }
         if ander, klok != nil { thuis = nil; kijkThuis() }
     }
     private func herteken() {
-        let n = nu, w = t.waar(n), s = t.script(n), p = t.plugins(n).count, was = waar
-        if live != (s != nil) { live = s != nil; if live { netGekoppeld = false }; kijkLive() }
+        let n = nu, w = t.waar(n), s = t.script(n), was = waar
+        if live != (s != nil) { live = s != nil; if live { netGekoppeld = false }; kijkDaws() }
         let oud = s != nil && ouder(s!.versie, scriptVersie)
         if scriptOud != oud { scriptOud = oud }
-        if plugins != p { plugins = p }
+        let naam = w == .midi ? paneelVan?.naam : w == .daw ? t.plugins(n).first { $0.waar == .daw }.flatMap { Daw.herken(id: nil, naam: $0.bron)?.naam } : nil
+        if wie != naam { wie = naam }
         if waar != w { waar = w }
         if was != w { zeg() }
         if v.nodig(w != .niets, nu: n) { stuur(w) }
@@ -172,33 +252,41 @@ import SwiftUI
         let v = Inrichten.scriptStaat
         scriptKlaar = v != nil
         scriptVers = v.map { !ouder($0, scriptVersie) } ?? false
+        pluginKlaar = Inrichten.pluginStaat
         heeftLive = Inrichten.heeftLive
     }
     func wissel() {
-        if waar == .niets { t.hand = true } else { t.hand = false; t.midi = false; m.zet(false) }
+        if waar == .niets { t.hand = true } else { t.hand = false; t.midi = false; m.zet(false); hui.leeg() }
         herteken()
     }
     func koppel() {
-        do {
-            let metLive = try Inrichten.zetKlaar()
-            melding = nil; netGekoppeld = metLive
-            bewaarplaats.set(!metLive, forKey: "zonderLive")
-        } catch { melding = error.localizedDescription }
-        kijkScript(); kijkStap()
+        do { netGekoppeld = try Inrichten.zetKlaar(); melding = nil } catch { melding = error.localizedDescription }
+        kijkScript()
+        if klok != nil { kijkDaws(); kijkStap() }
     }
-    func geenLive() { bewaarplaats.set(true, forKey: "zonderLive"); kijkStap() }
+    func zonderDaw() { bewaarplaats.set(true, forKey: "zonderLive"); kijkStap() } // zo heette het in versie 1.2
+    func vergeet(_ d: Daw) { ooit.remove(d.naam); kijkDaws() }
     func kiesLampen() { if let u = inst.blueprint { NSWorkspace.shared.open(u); lampenOpen = true } }
     func lampenKlaar() { bewaarplaats.set(true, forKey: "lampen"); lampenOpen = false; kijkStap() }
     func leer() { leert.toggle(); midi?.toestellen = leert || regel != nil }
-    func vergeet() { regel = nil; m.regel = nil; m.zet(false); t.midi = false; midi?.toestellen = false; herteken() }
+    func vergeetMidi() { regel = nil; m.regel = nil; m.zet(false); midi?.toestellen = false; kijkPaneel() }
     func zetWissel(_ w: Bool) { regel?.wissel = w; m.regel = regel }
     private func bewaarRegel() { bewaarplaats.set(regel.flatMap { try? JSONEncoder().encode($0) }, forKey: "midi") }
     func zetAdres(_ s: String) {
         var i = inst
         guard i.zetAdres(s) else { melding = nl("Dat adres begrijp ik niet. Typ bijvoorbeeld 192.168.1.20.", en: "That is not an address I understand. Type something like 192.168.1.20."); return }
-        melding = nil; inst = i; thuis = nil
-        do { try i.bewaar(instellingenBestand) } catch { melding = nl("Bewaren lukte niet: ", en: "Could not save: ") + error.localizedDescription }
+        thuis = nil
+        bewaar(i)
         kijkThuis()
+    }
+    func zetTaal(_ t: Taal) {
+        var i = inst
+        i.taal = t.rawValue
+        bewaar(i)
+    }
+    private func bewaar(_ i: Instellingen) {
+        inst = i; melding = nil
+        do { try i.bewaar(instellingenBestand) } catch { melding = nl("Bewaren lukte niet: ", en: "Could not save: ") + error.localizedDescription }
     }
     func zetStartMee(_ aan: Bool, stil: Bool = false) {
         bewaarplaats.set(aan, forKey: "startMee")
@@ -209,8 +297,9 @@ import SwiftUI
     }
 
     /// Alleen voor de foto's en de proef.
-    func toon(waar: Waar, live: Bool, oud: Bool = false, vers: Bool = false, stand: LiveStand? = nil, klaar: Bool, thuis: Bool?, plugins: Int = 0, regel: MidiRegel? = nil, netGekoppeld: Bool = false, stap: Stap = .klaar, lampenOpen: Bool = false, vraag: Bool = false, zonderLive: Bool = false, heeftLive: Bool = true, adres: String? = nil) {
-        self.waar = waar; self.live = live; scriptOud = oud; scriptVers = vers; liveStand = stand ?? (live ? .gekoppeld : .los); scriptKlaar = klaar; self.thuis = thuis; self.plugins = plugins; self.regel = regel; midiKlaar = true; startMee = stap == .klaar && !vraag; self.netGekoppeld = netGekoppeld
-        self.stap = stap; self.lampenOpen = lampenOpen; vraagOpstarten = vraag; self.zonderLive = zonderLive; self.heeftLive = heeftLive; if let adres { _ = inst.zetAdres(adres) }
+    func toon(waar: Waar = .niets, wie: String? = nil, _ rijen: [DawRij] = [], klaar: Bool = true, plugin: Bool = true, oud: Bool = false, vers: Bool = false, thuis: Bool? = true, regel: MidiRegel? = nil, netGekoppeld: Bool = false, stap: Stap = .klaar, lampenOpen: Bool = false, vraag: Bool = false, heeftLive: Bool = true, adres: String? = nil, taal: Taal = Taal.nu) {
+        self.waar = waar; self.wie = wie; self.rijen = rijen; scriptKlaar = klaar; pluginKlaar = plugin; scriptOud = oud; scriptVers = vers; self.thuis = thuis; self.regel = regel; midiKlaar = true
+        startMee = stap == .klaar && !vraag; self.netGekoppeld = netGekoppeld; self.stap = stap; self.lampenOpen = lampenOpen; vraagOpstarten = vraag; self.heeftLive = heeftLive
+        var i = inst; i.taal = taal.rawValue; if let adres { _ = i.zetAdres(adres) }; inst = i
     }
 }

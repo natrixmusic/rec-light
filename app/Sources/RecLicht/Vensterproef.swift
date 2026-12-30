@@ -20,9 +20,9 @@ import SwiftUI
     private static func vraag(_ s: String) async { print(s); _ = await Task.detached { readLine() }.value }
     private static func muis(_ x: CGFloat, _ y: CGFloat) async { await vraag("KLIK \(Int(x)) \(Int(NSScreen.screens[0].frame.maxY - y))") }
 
-    private static func hoog(_ thuis: Bool = false) { m.toon(waar: .niets, live: false, klaar: false, thuis: thuis) }
-    private static func gekoppeld() { m.toon(waar: .niets, live: false, klaar: true, thuis: true, netGekoppeld: true) }
-    private static func kort() { m.toon(waar: .niets, live: true, klaar: true, thuis: true) }
+    private static func hoog(_ thuis: Bool = false) { m.toon([DawRij(daw: .live, stand: .los)], klaar: false, thuis: thuis) }
+    private static func gekoppeld() { m.toon([DawRij(daw: .live, stand: .los)], netGekoppeld: true) }
+    private static func kort(_ w: Waar = .niets) { m.toon(waar: w, [DawRij(daw: .live, stand: .gekoppeld)]) }
 
     private static func meet(_ naam: String) async {
         guard let w = paneel else { t(naam, false, "geen paneel. Vensters: \(NSApp.windows.map { "\($0.className) \(r($0.frame)) \($0.isVisible)" })"); return }
@@ -53,7 +53,7 @@ import SwiftUI
         hoog(); await wacht(1.0); await meet("3-weer-hoog")
         k.performClick(nil); await wacht(0.8); t("dicht", paneel == nil)
         kort(); await wacht(0.5); k.performClick(nil); await wacht(1.2); await meet("4-kort-na-heropenen")
-        m.toon(waar: .arrangement, live: true, klaar: true, thuis: true); await wacht(1.0); await meet("5-opname")
+        kort(.arrangement); await wacht(1.0); await meet("5-opname")
         kort(); await wacht(1.0); await meet("6-weer-klaar")
     }
 
@@ -93,6 +93,7 @@ import SwiftUI
         await muis(p.x, p.y); await wacht(0.8); t("tweede klik sluit", paneel == nil)
         await muis(p.x, p.y); await wacht(0.8); t("en opent weer", paneel != nil)
         func veld(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(veld).first }
+        func keuze(_ v: NSView) -> NSSegmentedControl? { v as? NSSegmentedControl ?? v.subviews.lazy.compactMap(keuze).first }
         if let w = paneel, let f = w.contentView.flatMap(veld) {
             let q = w.convertToScreen(f.convert(f.bounds, to: nil))
             await muis(q.midX, q.midY); await wacht(0.5); await vraag("TYP 10.0.0.9 enter"); await wacht(0.8)
@@ -101,6 +102,14 @@ import SwiftUI
             t("ernaast klikken bewaart het adres ook", paneel == nil && m.inst.adres == "10.0.0.8" && Instellingen.lees(m.instellingenBestand).adres == "10.0.0.8", m.inst.adres)
             await muis(p.x, p.y); await wacht(0.8)
         } else { t("adresveld gevonden", false) }
+        t("na de installatie is alles Engels", m.inst.spreekt == .en && Taal.nu == .en)
+        for taal in [Taal.nl, .en] {
+            guard let w = paneel, let k = w.contentView.flatMap(keuze) else { t("taalkeuze gevonden", false); break }
+            let q = w.convertToScreen(k.convert(k.bounds, to: nil))
+            await muis(q.midX + (taal == .nl ? 1 : -1) * q.width / 4, q.midY); await wacht(0.8)
+            t("\(taal.naam) kiezen met de muis", m.inst.spreekt == taal && Taal.nu == taal && Instellingen.lees(m.instellingenBestand).spreekt == taal && m.inst.adres == "10.0.0.8", m.inst.taal)
+            await meet("taal-\(taal.rawValue)")
+        }
         await vraag("ESC"); await wacht(0.6); t("Escape sluit", paneel == nil)
         t("Live zou nog altijd vooraan staan", !NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier)
     }

@@ -3,14 +3,15 @@ import Darwin
 import Foundation
 import Kern
 
-/// Zet de plugin en het Ableton-script op hun plaats. Beide zitten in de app zelf.
+/// Zet de plugin (VST3 en Audio Unit) en het Ableton-script op hun plaats. Alles zit in de app zelf.
 enum Inrichten {
     static let thuis = FileManager.default.homeDirectoryForCurrentUser
     static let instellingen = thuis.appending(path: "Library/Application Support/Rec-licht/instellingen.json")
-    static let plugin = thuis.appending(path: "Library/Audio/Plug-Ins/VST3/Rec-licht.vst3")
-    static let pluginSysteem = URL(filePath: "/Library/Audio/Plug-Ins/VST3/Rec-licht.vst3")
-    static var bronPlugin: URL? { Bundle.main.url(forResource: "Rec-licht", withExtension: "vst3") }
+    static let plugins = ["VST3/Rec-licht.vst3", "Components/Rec-licht.component"]
     static var bronScript: URL? { Bundle.main.resourceURL?.appending(path: "RecLicht") }
+    private static func bron(_ p: String) -> URL? { Bundle.main.resourceURL?.appending(path: (p as NSString).lastPathComponent) }
+    private static func eigen(_ p: String) -> URL { thuis.appending(path: "Library/Audio/Plug-Ins/" + p) }
+    private static func systeem(_ p: String) -> URL { URL(filePath: "/Library/Audio/Plug-Ins/" + p) }
 
     struct Fout: LocalizedError { let errorDescription: String? }
 
@@ -33,14 +34,16 @@ enum Inrichten {
         guard let r = t.range(of: "VERSIE = '[^']*'", options: .regularExpression) else { return "1.0" }
         return String(t[r].dropFirst(10).dropLast())
     }
-    static var pluginStaat: Bool { [plugin, pluginSysteem].contains { FileManager.default.fileExists(atPath: $0.path) } }
+    static var pluginStaat: Bool { plugins.allSatisfy { p in [eigen(p), systeem(p)].contains { FileManager.default.fileExists(atPath: $0.path) } } }
     private static func versie(_ u: URL?) -> String? { u.flatMap { NSDictionary(contentsOf: $0.appending(path: "Contents/Info.plist"))?["CFBundleShortVersionString"] as? String } }
 
     /// Staat er nog een plugin of script van een vorige versie? Dan vernieuwt de app die bij het opstarten zelf.
     static var verouderd: Bool {
         if let s = scriptStaat, ouder(s, scriptVersie) { return true }
-        guard scriptStaat != nil, let nieuw = versie(bronPlugin) else { return false }
-        return [plugin, pluginSysteem].contains { versie($0).map { ouder($0, nieuw) } ?? false }
+        return plugins.contains { p in
+            guard let nieuw = versie(bron(p)) else { return false }
+            return [eigen(p), systeem(p)].contains { versie($0).map { ouder($0, nieuw) } ?? false }
+        }
     }
 
     /// Staat Ableton Live op deze Mac?
@@ -49,12 +52,14 @@ enum Inrichten {
     /// true = ook het script voor Live. Zonder Live komt enkel de plugin op haar plaats, die werkt ook in andere programma's.
     static func zetKlaar() throws -> Bool {
         let fm = FileManager.default
-        guard let bp = bronPlugin, let bs = bronScript, fm.fileExists(atPath: bs.path) else { throw Fout(errorDescription: nl("De plugin of het script ontbreekt in de app. Download de app opnieuw.", en: "The plugin or the script is missing from the app. Please download the app again.")) }
+        guard let bs = bronScript, fm.fileExists(atPath: bs.path), plugins.allSatisfy({ bron($0).map { fm.fileExists(atPath: $0.path) } ?? false }) else { throw Fout(errorDescription: nl("De plugin of het script ontbreekt in de app. Download de app opnieuw.", en: "The plugin or the script is missing from the app. Please download the app again.")) }
         let b = heeftLive ? bibliotheek() ?? kiesBibliotheek() : nil
         if b == nil, heeftLive { throw Fout(errorDescription: nl("Ik vind je User Library van Ableton niet. Start Live een keer en probeer opnieuw.", en: "I cannot find your Ableton User Library. Start Live once and try again.")) }
-        // Staat de plugin al in de map van het systeem, dan vernieuwen we die. Anders komt hij in je eigen map: Live kijkt in allebei.
-        let doel = fm.fileExists(atPath: pluginSysteem.path) && fm.isWritableFile(atPath: pluginSysteem.deletingLastPathComponent().path) ? pluginSysteem : plugin
-        try vervang(doel, door: bp)
+        // Staat de plugin al in de map van het systeem, dan vernieuwen we die. Anders komt hij in je eigen map: elke DAW kijkt in allebei.
+        for p in plugins {
+            let s = systeem(p)
+            try vervang(fm.fileExists(atPath: s.path) && fm.isWritableFile(atPath: s.deletingLastPathComponent().path) ? s : eigen(p), door: bron(p)!)
+        }
         guard let b else { return false }
         let s = script(in: b)
         try fm.createDirectory(at: s, withIntermediateDirectories: true)
