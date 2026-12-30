@@ -3,9 +3,14 @@ import Foundation
 
 public let scriptVersie = "1.3"
 
-/// Nederlands op een Mac die Nederlands spreekt, anders Engels.
-public enum Taal { public static var nederlands = (Bundle.main.preferredLocalizations.first ?? "en").hasPrefix("nl") }
-public func nl(_ nederlands: String, en engels: String) -> String { Taal.nederlands ? nederlands : engels }
+/// Na de installatie is alles Engels, ook op een Mac die Nederlands spreekt. In de app en in de plugin kies je zelf een taal, en de andere volgt.
+public enum Taal: String, CaseIterable, Sendable {
+    case en, nl
+    public static let standaard = Taal.en
+    public static var nu = standaard
+    public var naam: String { self == .nl ? "Nederlands" : "English" }
+}
+public func nl(_ nederlands: String, en engels: String) -> String { Taal.nu == .nl ? nederlands : engels }
 
 public enum Waar: String, Sendable { case niets = "", arrangement, session, hand, midi, daw }
 
@@ -77,7 +82,7 @@ public struct Verzender: Sendable {
 
 // MARK: - MIDI
 
-public enum MidiBericht: Equatable, Sendable { case noot(kanaal: Int, nummer: Int, kracht: Int), regelaar(kanaal: Int, nummer: Int, waarde: Int), mmc(Int) }
+public enum MidiBericht: Equatable, Sendable { case noot(kanaal: Int, nummer: Int, kracht: Int), los(kanaal: Int, nummer: Int), regelaar(kanaal: Int, nummer: Int, waarde: Int), mmc(Int), sysex([UInt8]) }
 
 /// Leest MIDI 1.0, ook met doorlopende status, klokbytes ertussen en SysEx over meerdere pakketjes.
 public struct MidiLezer: Sendable {
@@ -89,7 +94,7 @@ public struct MidiLezer: Sendable {
             if b >= 0xF8 { continue }
             if b == 0xF0 { sysex = []; status = 0; data = []; continue }
             if b == 0xF7 {
-                if let s = sysex, s.count >= 4, s[0] == 0x7F, s[2] == 0x06 { uit.append(.mmc(Int(s[3]))) }
+                if let s = sysex { uit.append(s.count >= 4 && s[0] == 0x7F && s[2] == 0x06 ? .mmc(Int(s[3])) : .sysex(s)) }
                 sysex = nil
                 continue
             }
@@ -99,7 +104,8 @@ public struct MidiLezer: Sendable {
             data.append(b)
             let soort = status & 0xF0, kanaal = Int(status & 0x0F)
             guard data.count == (soort == 0xC0 || soort == 0xD0 ? 1 : 2) else { continue }
-            if soort == 0x90 || soort == 0x80 { uit.append(.noot(kanaal: kanaal, nummer: Int(data[0]), kracht: soort == 0x80 ? 0 : Int(data[1]))) }
+            if soort == 0x90 { uit.append(.noot(kanaal: kanaal, nummer: Int(data[0]), kracht: Int(data[1]))) }
+            if soort == 0x80 { uit.append(.los(kanaal: kanaal, nummer: Int(data[0]))) }
             if soort == 0xB0 { uit.append(.regelaar(kanaal: kanaal, nummer: Int(data[0]), waarde: Int(data[1]))) }
             data = []
         }
@@ -123,24 +129,31 @@ public struct MidiRegel: Codable, Equatable, Sendable {
     func druk(_ b: MidiBericht) -> Bool? {
         switch b {
         case let .noot(k, n, v): return noot && k == kanaal && n == nummer ? v > 0 : nil
+        case let .los(k, n): return noot && k == kanaal && n == nummer ? false : nil
         case let .regelaar(k, n, v): return !noot && k == kanaal && n == nummer ? v >= 64 : nil
-        case .mmc: return nil
+        case .mmc, .sysex: return nil
         }
     }
 }
 
 public struct MidiOpname: Sendable {
     public var regel: MidiRegel?
-    public private(set) var aan = false
+    private var commando = false          // een aangeleerd commando of MMC
+    private var rec = false, stil = false // de lampjes Record en Stop van Mackie Control
     public init() {}
-    public mutating func zet(_ a: Bool) { aan = a }
+    /// Sommige DAW's laten Record ook branden als ze stilstaan en enkel klaar zijn. Dan brandt Stop mee.
+    public var paneel: Bool { rec && !stil }
+    public var aan: Bool { commando || paneel }
+    public mutating func zet(_ a: Bool) { commando = a; if !a { rec = false } }
     /// De gewone commando's (Mackie Control en MMC) gelden enkel op onze eigen poort, een aangeleerd commando overal.
     public mutating func verwerk(_ b: MidiBericht, eigenPoort: Bool) {
-        if let d = regel?.druk(b) { if regel!.wissel { if d { aan.toggle() } } else { aan = d }; return }
+        if let d = regel?.druk(b) { if regel!.wissel { if d { commando.toggle() } } else { commando = d }; return }
         guard eigenPoort else { return }
         switch b {
-        case .noot(kanaal: 0, nummer: 95, kracht: 127), .mmc(0x06): aan = true                  // opnamelampje van Mackie Control, Record Strobe
-        case .noot(kanaal: 0, nummer: 95, kracht: 0), .mmc(0x07), .mmc(0x01), .mmc(0x09): aan = false // lampje uit, Record Exit, Stop, Pauze
+        case let .noot(kanaal: 0, nummer: 95, kracht: v): rec = v == 127  // 127 = brandt, 1 = knippert: klaar, maar nog niet bezig
+        case let .noot(kanaal: 0, nummer: 93, kracht: v): stil = v == 127
+        case .mmc(0x06): commando = true                                  // Record Strobe
+        case .mmc(0x07), .mmc(0x01), .mmc(0x09): commando = false         // Record Exit, Stop, Pauze
         default: break
         }
     }
@@ -151,6 +164,7 @@ public struct MidiOpname: Sendable {
 public struct Instellingen: Codable, Equatable, Sendable {
     public var home_assistant = "homeassistant.local", poort = 8123, webhook = "rec-licht", midi_overdub = true, aftellen = true
     public var ip = "", ip_van = "" // het laatst gevonden IP-adres bij die naam: het script in Live mag nooit op opzoeken wachten
+    public var taal = Taal.standaard.rawValue
     public init() {}
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -161,6 +175,7 @@ public struct Instellingen: Codable, Equatable, Sendable {
         aftellen = try c.decodeIfPresent(Bool.self, forKey: .aftellen) ?? aftellen
         ip = try c.decodeIfPresent(String.self, forKey: .ip) ?? ip
         ip_van = try c.decodeIfPresent(String.self, forKey: .ip_van) ?? ip_van
+        taal = try c.decodeIfPresent(String.self, forKey: .taal) ?? taal
     }
     public static func lees(_ u: URL) -> Instellingen { (try? JSONDecoder().decode(Instellingen.self, from: Data(contentsOf: u))) ?? Instellingen() }
     public func bewaar(_ u: URL) throws {
@@ -185,6 +200,7 @@ public struct Instellingen: Codable, Equatable, Sendable {
         ip = nieuw; ip_van = naam
         return true
     }
+    public var spreekt: Taal { Taal(rawValue: taal) ?? .standaard }
     public var isNummer: Bool { home_assistant.range(of: "^[0-9.]+$", options: .regularExpression) != nil }
     public var adres: String { poort == 8123 ? home_assistant : "\(home_assistant):\(poort)" }
     public var haak: URL? { URL(string: "http://\(home_assistant):\(poort)/api/webhook/\(webhook)") }
@@ -205,21 +221,12 @@ public func bericht(_ waar: Waar) -> [String: Any] { ["recording": waar != .niet
 
 /// Wat er de eerste keer nog moet gebeuren, een voor een.
 public enum Stap: Int, Sendable {
-    case adres = 1, lampen, live, klaar
-    public init(ooitThuis: Bool, lampen: Bool, live: Bool) { self = !ooitThuis ? .adres : !lampen ? .lampen : !live ? .live : .klaar }
+    case adres = 1, lampen, daw, klaar
+    public init(ooitThuis: Bool, lampen: Bool, daw: Bool) { self = !ooitThuis ? .adres : !lampen ? .lampen : !daw ? .daw : .klaar }
 }
 
 /// Is versie a ouder dan b?
 public func ouder(_ a: String, _ b: String) -> Bool { a.compare(b, options: .numeric) == .orderedAscending }
-
-/// Hoe staat het met Ableton Live?
-public enum LiveStand: Sendable {
-    case gekoppeld, dicht, start, los
-    /// Wie ooit gekoppeld was, moet na een herstart van Live niets meer kiezen. Pas als Live een minuut open staat zonder script, klopt er iets niet.
-    public init(leeft: Bool, ooit: Bool, scriptKlaar: Bool, open: Double?) {
-        self = leeft ? .gekoppeld : !ooit || !scriptKlaar ? .los : open == nil ? .dicht : open! < 60 ? .start : .los
-    }
-}
 
 /// Waar staat de User Library? Live schrijft dat in Library.cfg.
 public func gebruikersBibliotheek(uitCfg t: String) -> String? {
