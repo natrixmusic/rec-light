@@ -1,8 +1,8 @@
 # Rec-licht
 
-**Your lights turn red while Ableton Live is recording. When you stop, they go back to exactly how they were.**
+**Your lights turn red while you are recording. When you stop, they go back to exactly how they were.**
 
-Rec-licht ("rec light" in Dutch) is a small free app for the Mac. It sits in the menu bar, notices when Live is really recording, and tells [Home Assistant](https://www.home-assistant.io) about it over your own network. Nothing goes to the internet and you don't need an account.
+Rec-licht ("rec light" in Dutch) is a small free app for the Mac. It sits in the menu bar, notices when your music software is really recording, and tells [Home Assistant](https://www.home-assistant.io) about it over your own network. It is made for Ableton Live, and also listens to Logic Pro, Pro Tools, Cubase, Reaper and [most other music software](#other-music-software). Nothing goes to the internet and you don't need an account.
 
 *Nederlands? [Lees de handleiding in het Nederlands](LEESMIJ.md).*
 
@@ -19,7 +19,7 @@ Rec-licht ("rec light" in Dutch) is a small free app for the Mac. It sits in the
 You need:
 
 - a Mac with macOS 14 or newer (Apple silicon or Intel)
-- Ableton Live 12 on that Mac (Live 11 should work too, but that has not been tried yet)
+- Ableton Live 12 on that Mac (Live 11 should work too, but that has not been tried yet), or [other music software](#other-music-software)
 - Home Assistant 2024.10 or newer on the same network, with at least one light in it
 
 ## Set it up
@@ -65,7 +65,9 @@ You can also add the blueprint without the app:
 
 [![Open your Home Assistant and import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fnatrixmusic%2Frec-light%2Fblob%2Fmain%2Fhome-assistant%2Frec-licht.yaml)
 
-### 4. Connect Ableton Live
+### 4. Connect your music software
+
+Do you use something else than Ableton Live? Go to [other music software](#other-music-software).
 
 1. Click **Connect Ableton Live** in the panel.
 2. Quit Live completely and open it again.
@@ -76,15 +78,47 @@ The dot next to Ableton Live turns green. Record something: the menu bar shows a
 
 Finally, the app asks if it may open by itself when you log in. Say yes and you never have to think about it again.
 
+### Language
+
+After installing, everything is in English. Choose **Nederlands** at the bottom of the panel, or behind the gear in the plugin. The other one follows by itself.
+
+## Other music software
+
+Most music software can work with a control surface: a panel with faders, buttons and lights. Rec-licht pretends to be one. Your software turns on its record light, and that is how Rec-licht knows. It never sends anything that could change your project.
+
+Open Rec-licht first and then your software. The panel shows which software it sees, and what to choose in it. Choose **Rec-licht** as input and as output:
+
+| Software | What to choose, just once |
+| --- | --- |
+| Logic Pro | Restart Logic, it finds Rec-licht by itself. If not: **Control Surfaces**, **Setup**, **New**, **Install**, Mackie Control, with Rec-licht as output and input. |
+| Pro Tools | **Setup**, **Peripherals**, **MIDI Controllers**: type **HUI**, with **Rec-licht HUI** for Receive From and Send To. |
+| Cubase, Nuendo | **Studio**, **Studio Setup**, the plus, **Mackie Control**. From Cubase 16: **Settings**, **External Devices**. |
+| Studio One | **Settings**, **External Devices**, **Add**, Mackie, **Control**. |
+| Reaper | **Settings**, **Control/OSC/web**, **Add**, **Mackie Control Universal**. |
+| Bitwig Studio | **Settings**, **Controllers**, **Add**, Mackie, **MCU Pro**. |
+| FL Studio | **Options**, **MIDI Settings**: turn on Rec-licht as output and as input, with the same port number. Controller type **Mackie Control Universal**. |
+| Digital Performer | **Setup**, **Control Surface Setup**: **Mackie Control** as driver and unit. |
+| Reason | **Settings**, **MIDI**, **Add manually**: Mackie, **Control**. |
+| LUNA | **Settings**, **Controllers**. |
+| Ardour, Mixbus | **Preferences**, **Control Surfaces**, **Mackie**. |
+| Waveform | **Settings**, **Control Surfaces**, **Mackie Control Universal**. |
+| GarageBand | Has no control surfaces. You can try the plugin **Rec-licht** on your master track, under Audio Units. |
+
+**Rather not, or is yours not in the list?** Put the plugin **Rec-licht** on your master track, as VST3 or as Audio Unit. That works in software that tells its plugins when it is recording. Pro Tools cannot open it.
+
+You can also try to add a **Mackie Control** in your software yourself, with **Rec-licht** as input and output. Does it only know **HUI**? Then choose **Rec-licht HUI**.
+
+**What has been tried?** Every version is tested with a real Reaper, in four ways: as Mackie Control, as HUI, and with the plugin as VST3 and as Audio Unit. The steps for the other software come from their makers and from other control surfaces, and have not been tried yet. Did it work for you, or not? [Let us know](https://github.com/natrixmusic/rec-light/issues).
+
 ## The plugin
 
 <img align="right" src="docs/en-plugin.png" width="300" alt="The Rec-licht plugin window with a lit REC sign">
 
-Connecting Live also installs a VST3 plugin called **Rec-licht**. You don't need it, but it is handy:
+The button in the panel also installs a plugin called **Rec-licht**, as VST3 and as Audio Unit. You don't need it, but it is handy:
 
 - It shows a big REC sign in its own window, for example on a second screen.
 - With **Turn red by hand** you control the lights yourself. You can automate that button too.
-- Behind the gear you can change the IP address.
+- Behind the gear you can change the IP address and the language.
 
 Put it on your Main track. It never touches your sound.
 
@@ -92,13 +126,11 @@ Can't find it in Live? Turn on **VST3 System Folders** in Live's Settings, under
 
 <br clear="right">
 
-## With a button, a pedal or other music software
+## With a button or a pedal
 
-- **A button or pedal:** click **Learn** next to MIDI in the panel and press your button. With **Each press toggles**, one press turns the lights red and the next one turns them off.
-- **Other music software:** add a **Mackie Control** in its settings and choose **Rec-licht** as the port it sends to. Its record light then drives your lights. MMC Record and Stop work as well.
-- **The plugin** also works on its own in software that tells its plugins when it is recording.
+Click **Learn** next to MIDI in the panel and press your button. With **Each press toggles**, one press turns the lights red and the next one turns them off.
 
-Rec-licht is made for Ableton Live and tested with it. The other ways are tested with simulated messages, not with every program.
+MMC Record and Stop work as well, on the port **Rec-licht**.
 
 ## Good to know
 
@@ -118,9 +150,10 @@ Rec-licht is made for Ableton Live and tested with it. The other ways are tested
 | **Connected, but the lights stay the same** | Open the automation in Home Assistant and choose **Run actions** in the menu with the three dots. Do the lights turn red now? Then the webhook ID in the automation is not `rec-licht`. If they don't, check which lights you chose and that the automation is on. |
 | **RecLicht is not in the Control Surface list** | Quit Live completely and open it again. Still missing? Click **Connect Ableton Live** once more. |
 | **Ableton Live: Not connected** | Choose RecLicht under Control Surface, in one slot only. |
+| **Other software: Not connected** | Open Rec-licht first and then your software. Is Rec-licht chosen as input **and** as output? |
 | **The app won't open** | See step 1: System Settings, Privacy & Security, **Open Anyway**. That button is there for about an hour after you tried to open the app. |
 
-Still stuck? [Open an issue](https://github.com/natrixmusic/rec-light/issues) and mention the version at the bottom of the panel, your macOS and your version of Live.
+Still stuck? [Open an issue](https://github.com/natrixmusic/rec-light/issues) and mention the version at the bottom of the panel, your macOS and your music software.
 
 ## How it works
 
@@ -130,7 +163,8 @@ flowchart LR
     L["Ableton Live<br>script RecLicht"] <--> A["Rec-licht<br>in the menu bar"]
     P["Rec-licht plugin"] <--> L
     P <--> A
-    M["MIDI"] --> A
+    D["Logic, Pro Tools, Cubase, Reaper…"] -- "Mackie Control or HUI" --> A
+    M["Your button or pedal"] -- MIDI --> A
   end
   A -- "webhook, on your own network" --> H["Home Assistant"]
   L -. "only when the app is not open" .-> H
@@ -139,7 +173,9 @@ flowchart LR
 
 Live doesn't tell plugins when it is recording. A Control Surface script can see it, so that is what does the watching: it looks ten times per second whether something is really being recorded and never touches your set.
 
-On the Mac, everything talks over `127.0.0.1`, UDP ports 47799 and 47800. The app sends one message to Home Assistant when a recording starts, repeats it every 15 seconds and sends another one when it stops.
+Other software sees two MIDI ports: **Rec-licht** speaks Mackie Control, **Rec-licht HUI** speaks HUI. Rec-licht only looks at the lights of Record and Stop. A record light that blinks means ready, one that stays on means recording.
+
+On the Mac, the app, the plugin and the script talk over `127.0.0.1`, UDP ports 47799 and 47800. The app sends one message to Home Assistant when a recording starts, repeats it every 15 seconds and sends another one when it stops.
 
 ### Make your own automation
 
@@ -149,7 +185,7 @@ You don't have to use the blueprint. Any automation with a webhook trigger works
 { "recording": true, "source": "arrangement", "from": "app" }
 ```
 
-`source` is `arrangement`, `session`, `midi`, `daw` (other software) or `hand` (the button). `from` is `app`, `live` or `plugin`. There is also an older field `opname`, which is the same as `recording`.
+`source` is `arrangement` or `session` (Live), `midi` (a control surface or your own button), `daw` (software that tells the plugin) or `hand` (the button in the panel). `from` is `app`, `live` or `plugin`. There is also an older field `opname`, which is the same as `recording`.
 
 ### Settings file
 
@@ -162,13 +198,14 @@ The app, the plugin and the script share one file: `~/Library/Application Suppor
 | `webhook` | webhook ID, the same as in the automation | `rec-licht` |
 | `aftellen` | also red during the count-in | `true` |
 | `midi_overdub` | also red during MIDI overdub in Session | `true` |
+| `taal` | language: `en` or `nl` | `en` |
 
 Two studios in one house? Give each Mac its own `webhook` and make an automation for each.
 
 ## Remove it
 
 1. Turn off **Open at login** in the panel and click **Quit**.
-2. Delete Rec-licht from Applications, `Rec-licht.vst3` from `~/Library/Audio/Plug-Ins/VST3` and the folder `RecLicht` from `Remote Scripts` in your Ableton User Library.
+2. Delete Rec-licht from Applications, `Rec-licht.vst3` from `~/Library/Audio/Plug-Ins/VST3`, `Rec-licht.component` from `~/Library/Audio/Plug-Ins/Components` and the folder `RecLicht` from `Remote Scripts` in your Ableton User Library.
 3. Delete the folder `~/Library/Application Support/Rec-licht`.
 4. Delete the automation in Home Assistant.
 
@@ -179,15 +216,15 @@ You need a Mac with Xcode and CMake. [build.yml](.github/workflows/build.yml) ha
 | Folder | What's in it |
 | --- | --- |
 | `app/` | the menu bar app, in Swift |
-| `plugin/` | the VST3 plugin, with [JUCE](https://juce.com) |
+| `plugin/` | the plugin, VST3 and Audio Unit, with [JUCE](https://juce.com) |
 | `ableton/` | the script for Live, in Python |
 | `home-assistant/` | the blueprint, in English and Dutch |
 | `hulp/` | packaging, icon and tests on a real Mac |
 
-The code and its comments are in Dutch. Every version is tested automatically on macOS 15 and 26, on Apple silicon and Intel, with a simulated Live. The blueprint is tested in a real Home Assistant, both the oldest supported version and a recent one. With a real Live, version 1.0 was tried in Live 12 Suite on a Mac mini M4.
+The code and its comments are in Dutch. Every version is tested automatically on macOS 15 and 26, on Apple silicon and Intel, with a simulated Live and a real Reaper. The blueprint is tested in a real Home Assistant, both the oldest supported version and a recent one. With a real Live, version 1.0 was tried in Live 12 Suite on a Mac mini M4.
 
 ## License
 
 [AGPL-3.0](LICENSE): free to use, change and share. If you share a changed version, share its source code too. The plugin uses JUCE and the VST3 SDK.
 
-VST is a trademark of Steinberg Media Technologies GmbH. Ableton and Live are trademarks of Ableton AG. Rec-licht is a hobby project and has no ties with Ableton, Steinberg, Apple or Home Assistant.
+VST is a trademark of Steinberg Media Technologies GmbH. Ableton and Live are trademarks of Ableton AG. The other names belong to their owners too. Rec-licht is a hobby project and has no ties with any of them, nor with Mackie, Apple or Home Assistant.
