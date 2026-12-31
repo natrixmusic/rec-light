@@ -1,0 +1,1 @@
+{ "name": "nep-matter", "private": true, "description": "Nagebootste Matter-lampen, enkel voor de proef", "type": "module", "dependencies": { "@matter/main": "0.18.2" } }

@@ -1,7 +1,7 @@
 // De rekenregels van Rec-licht, los van macOS, zodat ze apart getest kunnen worden.
 import Foundation
 
-public let scriptVersie = "1.3"
+public let scriptVersie = "1.4"
 
 /// Na de installatie is alles Engels, ook op een Mac die Nederlands spreekt. In de app en in de plugin kies je zelf een taal, en de andere volgt.
 public enum Taal: String, CaseIterable, Sendable {
@@ -32,8 +32,10 @@ public struct Seintje: Equatable, Sendable {
         weg = o["weg"] as? Bool ?? false
     }
 
-    public static func vanApp(_ waar: Waar, thuis: Bool, weg: Bool = false, adres: String = "", antwoord: Bool? = nil) -> Data {
+    /// thuis: false = de app raakt niet bij Home Assistant, dus probeer het zelf. stil: wat er niet antwoordt, om te tonen in de plugin.
+    public static func vanApp(_ waar: Waar, thuis: Bool, stil: String? = nil, weg: Bool = false, adres: String = "", antwoord: Bool? = nil) -> Data {
         var o: [String: Any] = ["v": 1, "van": "app", "opname": waar != .niets, "waar": waar.rawValue, "ha": thuis, "weg": weg, "adres": adres]
+        if let stil { o["stil"] = stil }
         if let antwoord { o["antwoord"] = antwoord }
         return (try? JSONSerialization.data(withJSONObject: o)) ?? Data()
     }
@@ -165,6 +167,7 @@ public struct Instellingen: Codable, Equatable, Sendable {
     public var home_assistant = "homeassistant.local", poort = 8123, webhook = "rec-licht", midi_overdub = true, aftellen = true
     public var ip = "", ip_van = "" // het laatst gevonden IP-adres bij die naam: het script in Live mag nooit op opzoeken wachten
     public var taal = Taal.standaard.rawValue
+    public var wegen: [Weg]? // langs waar gaan de lampen? nil = nog niet gekozen. Het script en de plugin lezen dit ook.
     public init() {}
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -176,6 +179,7 @@ public struct Instellingen: Codable, Equatable, Sendable {
         ip = try c.decodeIfPresent(String.self, forKey: .ip) ?? ip
         ip_van = try c.decodeIfPresent(String.self, forKey: .ip_van) ?? ip_van
         taal = try c.decodeIfPresent(String.self, forKey: .taal) ?? taal
+        wegen = try c.decodeIfPresent([String].self, forKey: .wegen)?.compactMap(Weg.init(rawValue:))
     }
     public static func lees(_ u: URL) -> Instellingen { (try? JSONDecoder().decode(Instellingen.self, from: Data(contentsOf: u))) ?? Instellingen() }
     public func bewaar(_ u: URL) throws {
@@ -215,14 +219,19 @@ public struct Instellingen: Codable, Equatable, Sendable {
 
 public let thuishaven = "https://github.com/natrixmusic/rec-light"
 public var handleiding: URL { URL(string: thuishaven + nl("/blob/main/LEESMIJ.md", en: "#readme"))! }
+public func handleiding(_ stuk: String) -> URL { URL(string: thuishaven + nl("/blob/main/LEESMIJ.md", en: "") + "#" + stuk)! }
 
 /// Wat de lampen van Home Assistant moeten weten. "opname" is de naam van voor versie 1.2, die blijft meegaan.
 public func bericht(_ waar: Waar) -> [String: Any] { ["recording": waar != .niets, "opname": waar != .niets, "source": waar.rawValue, "from": "app"] }
 
 /// Wat er de eerste keer nog moet gebeuren, een voor een.
 public enum Stap: Int, Sendable {
-    case adres = 1, lampen, daw, klaar
-    public init(ooitThuis: Bool, lampen: Bool, daw: Bool) { self = !ooitThuis ? .adres : !lampen ? .lampen : !daw ? .daw : .klaar }
+    case weg, adres, lampen, daw, klaar
+    /// Hoe ver staat een weg naar je lampen?
+    public init(gevonden: Bool, lampen: Bool) { self = !gevonden ? .adres : !lampen ? .lampen : .klaar }
+    /// En alles samen. Eén weg die werkt, is genoeg.
+    public init(_ wegen: [Stap], daw: Bool) { self = wegen.contains(.klaar) ? (daw ? .klaar : .daw) : wegen.first ?? .weg }
+    public var nummer: Int { max(1, rawValue) } // langs waar en het adres zijn samen stap 1
 }
 
 /// Is versie a ouder dan b?

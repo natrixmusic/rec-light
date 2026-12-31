@@ -10,7 +10,7 @@ import time
 
 from _Framework.ControlSurface import ControlSurface
 
-VERSIE = '1.3'
+VERSIE = '1.4'
 MIJN_POORT, APP_POORT = 47799, 47800  # enkel binnen deze computer
 HERHAAL = 15.0   # seconden: zolang de opname loopt, blijven we dat herhalen aan Home Assistant
 HARTSLAG = 1.0   # seconden: zo vaak hoort de app of de plugin dat we er nog zijn
@@ -55,6 +55,12 @@ def lees_instellingen():
         except Exception:
             pass  # bestaat niet, dan gelden de gewone waarden
     return st
+
+
+def via_thuis(st):
+    """Gaan de lampen langs Home Assistant? Philips Hue en Matter bedient de app zelf, daar kan dit script niets aan doen."""
+    wegen = st.get('wegen')
+    return not isinstance(wegen, list) or 'ha' in wegen
 
 
 def neemt_op(song, st):
@@ -135,6 +141,7 @@ class RecLicht(ControlSurface):
         self.knoppen = {}        # plugin -> (tijd, waar)
         self.berichten = []
         self.thuis = True
+        self.geroepen = False    # "open de app" staat al onderaan in Live
         self.fout = False
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.setblocking(False)
@@ -166,8 +173,11 @@ class RecLicht(ControlSurface):
             self.stand = stand
             self.meld(nu)
         app = nu - self.app_tijd < STIL
-        if app:
-            self.aan_thuis = False  # de app stuurt het nu naar Home Assistant
+        if app or not via_thuis(self.st):
+            self.aan_thuis = False  # de app doet het
+            if stand and not app and not self.geroepen:
+                self.show_message('Rec-licht: open de app Rec-licht, die bedient je lampen' if self.st.get('taal') == 'nl' else 'Rec-licht: open the Rec-licht app, it controls your lights')
+            self.geroepen = bool(stand) and not app
         elif bool(stand) != self.aan_thuis or (stand and nu - self.gepost >= HERHAAL):
             self.stuur(nu)
         elif not stand and not self.gezocht and nu - self.begin > BEGIN and not self.adres():

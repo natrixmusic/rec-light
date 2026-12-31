@@ -31,6 +31,9 @@ struct DawRij: Identifiable, Equatable {
     @Published private(set) var lampenOpen = false      // de pagina in Home Assistant is geopend
     @Published private(set) var heeftLive = true
     @Published private(set) var vraagOpstarten = false
+    @Published private(set) var hue = HueBeeld()
+    @Published private(set) var matter = MatterBeeld()
+    @Published private(set) var haStap = Stap.adres     // hoe ver staat Home Assistant?
     @Published var melding: String?
 
     private var t = Toestand(), v = Verzender(), m = MidiOpname(), hui = Hui()
@@ -42,7 +45,14 @@ struct DawRij: Identifiable, Equatable {
     private let bewaarplaats = UserDefaults.standard
     private var ooit: Set<String> = [] { didSet { if ooit != oldValue { bewaarplaats.set(ooit.sorted(), forKey: "gekoppeld") } } }
     var instellingenBestand = Inrichten.instellingen
+    let hueKant = HueKant(map: Inrichten.instellingen.deletingLastPathComponent()), matterKant = MatterKant(map: Inrichten.instellingen.deletingLastPathComponent())
+    var wegen: [Weg] { inst.wegen ?? [] } // langs waar gaan de lampen rood?
     private var nu: Double { ProcessInfo.processInfo.systemUptime }
+
+    private init() {
+        hueKant.anders = { [weak self] in if let self { self.hue = self.hueKant.beeld; self.kijkStap() } }
+        matterKant.anders = { [weak self] in if let self { self.matter = self.matterKant.beeld; self.kijkStap() } }
+    }
 
     /// false = er draait al een Rec-licht
     func begin() -> Bool {
@@ -62,6 +72,8 @@ struct DawRij: Identifiable, Equatable {
             let d = Daw.herken(id: a?.bundleIdentifier, naam: a?.localizedName)
             MainActor.assumeIsolated { if let d { self?.isDicht(d) } }
         }
+        c.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.hueKant.rust(); self?.matterKant.rust() } }
+        c.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.hueKant.wakker(); self?.matterKant.wakker() } }
         let k = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tik() } }
         k.tolerance = 0.15
         RunLoop.main.add(k, forMode: .common)
@@ -78,18 +90,20 @@ struct DawRij: Identifiable, Equatable {
                 koppel()
             }
         }
+        if inst.wegen == nil, bewaarplaats.bool(forKey: "ooitThuis") || bewaarplaats.bool(forKey: "lampen") || inst.home_assistant != Instellingen().home_assistant { zetWegen([.ha]) } // tot en met versie 1.3 was er enkel Home Assistant
+        if wegen.contains(.hue) { hueKant.begin() }
+        if wegen.contains(.matter) { matterKant.begin() }
         kijkScript(); tik(); kijkThuis()
         return true
     }
 
     func stop() {
         klok?.invalidate()
-        let nog = t.script(nu)?.waar ?? .niets
-        if waar != .niets, nog == .niets { // het rood kwam van ons: nog netjes uitzetten
-            let s = DispatchSemaphore(value: 0), i = inst
-            Task.detached { _ = await Thuis.meld(i, .niets); s.signal() }
-            _ = s.wait(timeout: .now() + 1.5)
-        }
+        let nog = t.script(nu)?.waar ?? .niets, s = DispatchSemaphore(value: 0), i = inst
+        let thuisUit = waar != .niets && nog == .niets && wegen.contains(.ha) // het rood kwam van ons: nog netjes uitzetten
+        if thuisUit { Task.detached { _ = await Thuis.meld(i, .niets); s.signal() } }
+        hueKant.stop(); matterKant.stop() // die lampen kan enkel de app zelf bedienen
+        if thuisUit { _ = s.wait(timeout: .now() + 1.5) }
         zeg(weg: true)
         midi?.stop()
     }
@@ -186,12 +200,22 @@ struct DawRij: Identifiable, Equatable {
         kijkDaws()
         kijkStap()
         if paneelOpen, thuis == false, nu - gekeken > 4 { kijkThuis() } // net toegelaten op het netwerk, of Home Assistant start nog op
+        let muziek = rijen.contains { $0.stand == .gekoppeld }
+        hueKant.tik(paneel: paneelOpen, muziek: muziek); matterKant.tik(paneel: paneelOpen, muziek: muziek)
         zeg()
     }
     private func kijkStap() {
         let d = bewaarplaats
         if thuis == true, !d.bool(forKey: "ooitThuis") { d.set(true, forKey: "ooitThuis") }
-        let s = Stap(ooitThuis: d.bool(forKey: "ooitThuis"), lampen: d.bool(forKey: "lampen"), daw: !ooit.isEmpty || d.bool(forKey: "zonderLive"))
+        let ha = Stap(gevonden: d.bool(forKey: "ooitThuis"), lampen: d.bool(forKey: "lampen"))
+        if haStap != ha { haStap = ha }
+        let s = Stap(wegen.map { w in
+            switch w {
+            case .ha: ha
+            case .hue: Stap(gevonden: hue.fase == .gekoppeld || hue.keuze.klaar, lampen: hue.keuze.klaar)
+            case .matter: Stap(gevonden: !matter.toestellen.isEmpty, lampen: matter.keuze.klaar)
+            }
+        }, daw: !ooit.isEmpty || d.bool(forKey: "zonderLive"))
         if stap != s { stap = s }
         let v = s == .klaar && !startMee && d.object(forKey: "startMee") == nil && !Inrichten.nogNietGeinstalleerd
         if vraagOpstarten != v { vraagOpstarten = v }
@@ -201,7 +225,9 @@ struct DawRij: Identifiable, Equatable {
         let d = (try? FileManager.default.attributesOfItem(atPath: instellingenBestand.path))?[.modificationDate] as? Date
         guard d != gelezen else { return }
         gelezen = d
-        let nieuw = Instellingen.lees(instellingenBestand), ander = nieuw.haak != inst.haak
+        var nieuw = Instellingen.lees(instellingenBestand)
+        if nieuw.wegen == nil { nieuw.wegen = inst.wegen }
+        let ander = nieuw.haak != inst.haak
         if nieuw != inst { if nieuw.taal != inst.taal { melding = nil }; inst = nieuw }
         if ander, klok != nil { thuis = nil; kijkThuis() }
     }
@@ -212,17 +238,22 @@ struct DawRij: Identifiable, Equatable {
         if scriptOud != oud { scriptOud = oud }
         let naam = w == .midi ? paneelVan?.naam : w == .daw ? t.plugins(n).first { $0.waar == .daw }.flatMap { Daw.herken(id: nil, naam: $0.bron)?.naam } : nil
         if wie != naam { wie = naam }
-        if waar != w { waar = w }
+        if waar != w { waar = w; hueKant.zet(w != .niets); matterKant.zet(w != .niets) }
         if was != w { zeg() }
         if v.nodig(w != .niets, nu: n) { stuur(w) }
     }
-    private func seintje(weg: Bool = false) -> Data { Seintje.vanApp(waar, thuis: thuis ?? true, weg: weg, adres: inst.adres, antwoord: thuis) }
+    /// Ben je net lampen aan het koppelen of aan het kiezen?
+    var kiest: Bool { hue.keuze.open || matter.keuze.open || matter.nieuw || [.zoekt, .knop, .nietGevonden].contains(hue.fase) }
+    /// De weg naar de lampen die niet antwoordt.
+    var stil: Weg? { wegen.first { $0 == .hue ? hue.keuze.leeft == false : $0 == .matter ? matter.keuze.leeft == false : thuis == false } }
+    private func seintje(weg: Bool = false) -> Data { Seintje.vanApp(waar, thuis: !wegen.contains(.ha) || thuis != false, stil: stil?.toestel, weg: weg, adres: inst.adres, antwoord: thuis) }
     private func zeg(weg: Bool = false) {
         let d = seintje(weg: weg)
         lijn?.stuur(d, naar: Poort.script)
         for p in poorten.keys { lijn?.stuur(d, naar: p) }
     }
     private func stuur(_ w: Waar) {
+        guard wegen.contains(.ha) else { return }
         let i = inst
         Task {
             let ok = await Thuis.meld(i, w)
@@ -233,8 +264,9 @@ struct DawRij: Identifiable, Equatable {
 
     // MARK: knoppen in het paneel
 
+    func kijkLampen() { if !Vensterproef.aan { kijkThuis(); hueKant.kijk(); matterKant.kijk() } } // telkens je het paneel opent
     func kijkThuis() {
-        if Vensterproef.aan { return }
+        if Vensterproef.aan || !wegen.contains(.ha) { return }
         let i = inst
         gekeken = nu
         Task {
@@ -266,6 +298,22 @@ struct DawRij: Identifiable, Equatable {
     }
     func zonderDaw() { bewaarplaats.set(true, forKey: "zonderLive"); kijkStap() } // zo heette het in versie 1.2
     func vergeet(_ d: Daw) { ooit.remove(d.naam); kijkDaws() }
+    func voegToe(_ w: Weg) {
+        if !wegen.contains(w) { zetWegen(wegen + [w]) }
+        switch w { case .hue: hueKant.koppel(); case .matter: matterKant.vraagCode(true); case .ha: kijkThuis() }
+        kijkStap()
+    }
+    func verwijder(_ w: Weg) {
+        switch w { case .hue: hueKant.vergeet(); case .matter: matterKant.vergeet(); case .ha: if waar != .niets { stuur(.niets) } }
+        zetWegen(wegen.filter { $0 != w })
+        if w == .ha { thuis = nil; lampenOpen = false }
+        kijkStap()
+    }
+    private func zetWegen(_ w: [Weg]) {
+        var i = inst
+        i.wegen = w
+        bewaar(i)
+    }
     func kiesLampen() { if let u = inst.blueprint { NSWorkspace.shared.open(u); lampenOpen = true } }
     func lampenKlaar() { bewaarplaats.set(true, forKey: "lampen"); lampenOpen = false; kijkStap() }
     func leer() { leert.toggle(); midi?.toestellen = leert || regel != nil }
@@ -297,9 +345,11 @@ struct DawRij: Identifiable, Equatable {
     }
 
     /// Alleen voor de foto's en de proef.
-    func toon(waar: Waar = .niets, wie: String? = nil, _ rijen: [DawRij] = [], klaar: Bool = true, plugin: Bool = true, oud: Bool = false, vers: Bool = false, thuis: Bool? = true, regel: MidiRegel? = nil, netGekoppeld: Bool = false, stap: Stap = .klaar, lampenOpen: Bool = false, vraag: Bool = false, heeftLive: Bool = true, adres: String? = nil, taal: Taal = Taal.nu) {
+    func toon(waar: Waar = .niets, wie: String? = nil, _ rijen: [DawRij] = [], klaar: Bool = true, plugin: Bool = true, oud: Bool = false, vers: Bool = false, thuis: Bool? = true, regel: MidiRegel? = nil, netGekoppeld: Bool = false, stap: Stap = .klaar, lampenOpen: Bool = false, vraag: Bool = false, wegen: [Weg] = [.ha], hue: HueBeeld = HueBeeld(), matter: MatterBeeld = MatterBeeld(), heeftLive: Bool = true, adres: String? = nil, taal: Taal = Taal.nu) {
+        hueKant.toon(hue); matterKant.toon(matter); self.hue = hue; self.matter = matter
         self.waar = waar; self.wie = wie; self.rijen = rijen; scriptKlaar = klaar; pluginKlaar = plugin; scriptOud = oud; scriptVers = vers; self.thuis = thuis; self.regel = regel; midiKlaar = true
         startMee = stap == .klaar && !vraag; self.netGekoppeld = netGekoppeld; self.stap = stap; self.lampenOpen = lampenOpen; vraagOpstarten = vraag; self.heeftLive = heeftLive
-        var i = inst; i.taal = taal.rawValue; if let adres { _ = i.zetAdres(adres) }; inst = i
+        haStap = stap == .adres || stap == .lampen ? stap : .klaar
+        var i = inst; i.wegen = wegen; i.taal = taal.rawValue; if let adres { _ = i.zetAdres(adres) }; inst = i
     }
 }

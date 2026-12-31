@@ -46,7 +46,7 @@ def kijk(soort, naam, waar, ini):
         aan = [x for x, d in nieuw if d['recording']]; uit = [x for x, d in nieuw if not d['recording']]
         t(naam + ': pas rood als de opname loopt', aan and -.5 < aan[0] - tijd['opname'] < 2.5 and all(x < tijd['stop'] for x in aan), 'aan %s' % aan)
         t(naam + ': de app weet waarvandaan', all(d['source'] == waar for _, d in nieuw if d['recording']) and aan, nieuw)
-        t(naam + ': uit na de opname, en afspelen maakt het niet rood', uit and -.5 < uit[0] - tijd['stop'] < 2.5 and len(aan) == 1, 'uit %s' % uit)
+        t(naam + ': uit na de opname, en afspelen maakt het niet rood', uit and -.5 < uit[0] - tijd['stop'] < 2.5 and all(x < tijd['stop'] for x in aan), 'aan %s, uit %s' % (aan, uit)) # start de plugin pas net, dan zegt hij het soms samen met de app
     p.kill(); p.wait(); time.sleep(3)
     return regels
 

@@ -9,7 +9,8 @@
 /// Na de installatie is alles Engels. In de plugin en in de app kies je zelf een taal, en de andere volgt.
 bool inHetNederlands();
 juce::String nl (const char* nederlands, const char* engels);
-void leesTaal();                               // gekozen in de app of in een andere plugin?
+void leesKeuze();                              // gekozen in de app of in een andere plugin?
+bool langsThuis();                             // gaan de lampen langs Home Assistant? Philips Hue en Matter bedient de app zelf
 void zetTaal (bool nederlands);
 
 /// Waar Home Assistant staat, en in welke taal alles staat. De app, de plugin en het script in Live delen daarvoor een bestand.
@@ -18,6 +19,7 @@ struct Huis
     juce::String naam { "homeassistant.local" }, haak { "rec-licht" }, ip, ipVan; // ip: het laatst gevonden adres in cijfers, voor het script
     juce::String taal { "en" };
     int poort = 8123;
+    bool gebruikt = true;                      // false = in de app koos je enkel lampen die ze zelf bedient
 
     static juce::File bestand();
     static Huis lees();
@@ -49,7 +51,7 @@ class Verbinding final : private juce::Thread
 {
 public:
     enum Waar { niets, arrangement, session, hand, midi, daw };
-    struct Stand { Waar waar = niets; bool gekoppeld = false, app = false, thuis = true; };
+    struct Stand { Waar waar = niets; bool gekoppeld = false, app = false, thuis = true; juce::String stil; }; // stil: wat er niet antwoordt
 
     explicit Verbinding (std::atomic<float>& handKnop);
     ~Verbinding() override;
@@ -75,7 +77,7 @@ private:
     std::atomic<juce::uint32> dawTijd { 0 };
     std::atomic<int> mijnPoort { 0 }, appAntwoord { 0 };
     juce::CriticalSection slot;
-    juce::String appAdres;
+    juce::String appAdres, appStil;
     const juce::String id { juce::Uuid().toString() }, gastheer { gast() };
 };
 

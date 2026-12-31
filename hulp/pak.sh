@@ -28,13 +28,17 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>LSMultipleInstancesProhibited</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSHumanReadableCopyright</key><string>© 2026 natrixmusic, AGPL-3.0</string>
-<key>NSLocalNetworkUsageDescription</key><string>Rec-licht tells your Home Assistant when you are recording, so your lights turn red.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Rec-licht controls your lights at home, so they turn red while you are recording.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Rec-licht finds your lights on your network and does not need Bluetooth. You can choose Don’t Allow.</string>
+<key>NSBonjourServices</key><array><string>_hue._tcp</string><string>_matter._tcp</string><string>_matterc._udp</string><string>_matterd._udp</string></array>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 </dict></plist>
 P
 mkdir "$R/en.lproj" "$R/nl.lproj"
-echo '"NSLocalNetworkUsageDescription" = "Rec-licht tells your Home Assistant when you are recording, so your lights turn red.";' > "$R/en.lproj/InfoPlist.strings"
-echo '"NSLocalNetworkUsageDescription" = "Rec-licht vertelt je Home Assistant dat je opneemt, zodat je lampen rood worden.";' > "$R/nl.lproj/InfoPlist.strings"
+echo '"NSLocalNetworkUsageDescription" = "Rec-licht controls your lights at home, so they turn red while you are recording.";
+"NSBluetoothAlwaysUsageDescription" = "Rec-licht finds your lights on your network and does not need Bluetooth. You can choose Don’t Allow.";' > "$R/en.lproj/InfoPlist.strings"
+echo '"NSLocalNetworkUsageDescription" = "Rec-licht bedient je lampen thuis, zodat ze rood worden zolang je opneemt.";
+"NSBluetoothAlwaysUsageDescription" = "Rec-licht vindt je lampen op je netwerk en heeft geen Bluetooth nodig. Je mag kiezen voor Sta niet toe.";' > "$R/nl.lproj/InfoPlist.strings"
 plutil -lint "$APP/Contents/Info.plist" "$R"/*.lproj/InfoPlist.strings
 xattr -cr "$APP"
 for p in Rec-licht.vst3 Rec-licht.component; do codesign --force --sign - --timestamp=none "$R/$p"; done

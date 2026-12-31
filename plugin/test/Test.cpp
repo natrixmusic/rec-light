@@ -209,6 +209,29 @@ int main (int argc, char** argv)
         test ("weghalen terwijl het rood is: licht nog netjes uit", huis.laatste.contains ("\"opname\":false"));
     }
 
+    // Philips Hue: de lampen hangen aan de app zelf. De plugin laat Home Assistant met rust, en er is geen adres te kiezen
+    {
+        const auto poort = juce::String (huis.s.getBoundPort());
+        inst.replaceWithText (R"({"home_assistant":"127.0.0.1","poort":)" + poort + R"(,"webhook":"hue","wegen":["hue"]})"); draai (1300);
+        const auto toen = aantal();
+        p.knoppen.getParameter ("hand")->setValueNotifyingHost (1.0f); draai (900);
+        test ("enkel Hue: niets naar Home Assistant", aantal() == toen && ! p.verbinding.stand().thuis && p.verbinding.stand().stil.isEmpty() && p.verbinding.stand().waar == V::hand);
+        std::unique_ptr<juce::AudioProcessorEditor> f (p.createEditor()); draai (200);
+        foto (*f, map.getChildFile ("plugin-hue-geen-app.png"));
+        auto* b2 = f->findChildWithID ("instelblad");
+        dynamic_cast<juce::Button*> (f->findChildWithID ("tandwiel"))->triggerClick(); draai (200);
+        test ("en geen adres te kiezen, wel een taal", ! b2->findChildWithID ("adres")->isVisible() && ! b2->findChildWithID ("bewaar")->isVisible() && b2->findChildWithID ("taal-nl")->isVisible() && b2->getDescription() == "Open the Rec-licht app");
+        zend (app, R"({"v":1,"van":"app","opname":true,"waar":"hand","ha":true})");
+        test ("de app bedient de lampen", p.verbinding.stand().thuis && b2->getDescription() == "The app is open");
+        foto (*f, map.getChildFile ("plugin-hue-instellen.png"));
+        zend (app, R"({"v":1,"van":"app","opname":true,"waar":"hand","ha":true,"stil":"Hue Bridge"})");
+        test ("de Hue Bridge antwoordt niet", ! p.verbinding.stand().thuis && p.verbinding.stand().stil == "Hue Bridge" && b2->getDescription() == "Hue Bridge does not answer");
+        inst.replaceWithText (R"({"home_assistant":"127.0.0.1","poort":)" + poort + R"(,"webhook":"hue","wegen":["hue","ha"]})");
+        for (int i = 0; i < 30 && ! b2->findChildWithID ("adres")->isVisible(); ++i) draai (100);
+        test ("Home Assistant erbij gekozen in de app: het adres staat er weer", b2->findChildWithID ("adres")->isVisible() && b2->findChildWithID ("bewaar")->isVisible());
+        p.knoppen.getParameter ("hand")->setValueNotifyingHost (0.0f); draai (4200);
+    }
+
     // hetzelfde in beide talen, ook voor de handleiding
     inst.replaceWithText (R"({"home_assistant":"192.168.1.20","poort":8123,"webhook":"rec-licht"})");
     for (const auto taal : { "nl", "en" })
