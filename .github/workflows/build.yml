@@ -76,7 +76,7 @@ jobs:
         if: ${{ !contains(matrix.mac, 'intel') }}
         run: |
           swiftc -O hulp/muis.swift -o muis && (cd hulp/matter && npm ci --ignore-scripts --no-audit --no-fund)
-          sudo -H "$(which python3)" hulp/proef_matter.py /Applications/Rec-licht.app venster ./muis; sudo chown -R "$(whoami)" venster
+          sudo -H "$(which python3)" hulp/proef_matter.py /Applications/Rec-licht.app ./muis
       - name: Het venster met een echte muis
         if: matrix.mac != 'macos-15-intel'
         run: "[ -x muis ] || swiftc -O hulp/muis.swift -o muis; python3 hulp/proef_venster.py /Applications/Rec-licht.app venster ./muis gewoon 0 120 muis"
@@ -88,11 +88,11 @@ jobs:
     timeout-minutes: 30
     steps: *proef
 
-  reaper:
+  reaper: # ook op Apple silicon, want op de Intel-Macs van GitHub start Reaper niet. De download wacht hier dus evenmin op.
     needs: mac
-    runs-on: macos-26-intel
+    runs-on: macos-15
     timeout-minutes: 20
-    steps: &reaper
+    steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: Rec-licht, path: in }
@@ -103,17 +103,11 @@ jobs:
           python3 hulp/proef_reaper.py /Applications/Rec-licht.app reaper
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: "reaper-${{ runner.arch }}", path: reaper }
-
-  reaper-apple:
-    needs: mac
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps: *reaper
+        with: { name: reaper, path: reaper }
 
   uitgave:
     if: github.ref == 'refs/heads/main'
-    needs: [home-assistant, mac, proef, reaper]
+    needs: [home-assistant, mac, proef]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:

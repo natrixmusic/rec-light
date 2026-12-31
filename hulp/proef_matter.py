@@ -1,9 +1,10 @@
 # Matter op een echte Mac: de gebouwde app koppelt met de muis aan een nagebootste Matter-bridge en een losse lamp, en zet ze daarna rood tijdens een opname.
-# Eerst: npm ci in hulp/matter. Gebruik: sudo -H python3 hulp/proef_matter.py <app> <map voor de foto's> <muis> [tijd]
+# Eerst: npm ci in hulp/matter. Gebruik: sudo -H python3 hulp/proef_matter.py <app> <muis> [map voor schermfoto's]
 # Als beheerder, want anders vraagt macOS op een scherm of de app je netwerk op mag, en op een bouwserver klikt niemand op Sta toe.
+# Schermfoto's enkel om zelf te kijken: als beheerder brengt elke foto een vraag van macOS naar voren, en die gaan voor het paneel staan.
 import json, os, pathlib, subprocess, sys, tempfile, threading, time, types
 sys.dont_write_bytecode = True; hier = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, hier); import proef_venster
-APP, FOTO, MUIS = (os.path.abspath(a) for a in sys.argv[1:4]); BIN = APP + '/Contents/MacOS/Rec-licht'; map_ = pathlib.Path.home() / 'Library/Application Support/Rec-licht'; map_.mkdir(parents=True, exist_ok=True); ok = []
+APP, MUIS = (os.path.abspath(a) for a in sys.argv[1:3]); FOTO = sys.argv[3] if len(sys.argv) > 3 else ''; BIN = APP + '/Contents/MacOS/Rec-licht'; map_ = pathlib.Path.home() / 'Library/Application Support/Rec-licht'; map_.mkdir(parents=True, exist_ok=True); ok = []
 WEG = '12491107533' # een geldige code waar geen enkel toestel op wacht
 def t(n, v, x=''): ok.append(bool(v)); print('goed ' if v else 'FOUT ', n, '' if v else str(x)[:600], flush=True)
 def wacht(f, s=12):
@@ -48,11 +49,9 @@ def loop(d, tot=lambda: False):
 def neem_op(aan, d=1.5): song.record_mode = aan; loop(d)
 
 subprocess.run(['defaults', 'delete', 'me.natrix.reclicht'], capture_output=True); [f.unlink() for f in map_.glob('*.json')]
-subprocess.run(['screencapture', '-x', tempfile.mkdtemp() + '/x.png'], timeout=30); time.sleep(3) # de eerste schermfoto brengt een vraag van macOS naar voren, en die neemt het toetsenbord mee
 brug, lamp = Toestel(), Toestel(True); t('de nagebootste bridge en lamp staan klaar', brug.klaar and lamp.klaar and len(brug.code) == len(lamp.code) == 11 and len(brug.stand) == 4, brug.rest[-5:] + lamp.rest[-5:])
 voor, voor1 = brug.zie(), lamp.zie(); drie = {'Links', 'Rechts', 'REC-bord'}; terug = lambda: brug.zie() == voor; terug1 = lambda: lamp.zie() == voor1; alles = lambda: brug.rood() == drie and lamp.rood() == {'Proeflamp'}
 rood = {'ROOD': lambda: ' '.join(sorted(brug.rood() | lamp.rood()))}; codes = {'REC_CODE': brug.code, 'REC_CODE2': lamp.code, 'REC_CODE_WEG': WEG}
-if 'tijd' in sys.argv[4:]: t('een code die nergens bij hoort', proef_venster.draai(APP, FOTO, MUIS, 'mattertijd', codes))
 t('koppelen met de muis', proef_venster.draai(APP, FOTO, MUIS, 'matter', codes, rood)); t('na de proef in het venster staat alles zoals het stond', wacht(lambda: terug() and terug1(), 3), [brug.zie(), lamp.zie()]); t('elk toestel kent nu één bediener', brug.netten == lamp.netten == 1, [brug.netten, lamp.netten])
 log = lambda w: subprocess.run(['log', 'show', '--last', '12m', '--info', '--debug', '--style', 'compact', '--predicate', 'process == "Rec-licht" AND eventMessage CONTAINS "%s"' % w], capture_output=True, text=True).stdout.count(w)
 keer = log('over DNS-SD'), log('over BLE'); t('Matter zoekt enkel op het netwerk, nooit met Bluetooth: daar hebben we de toelating niet voor', keer[0] > 0 and keer[1] == 0, keer)

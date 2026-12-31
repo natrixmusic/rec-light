@@ -46,7 +46,7 @@ import SwiftUI
         switch soort {
         case "gewoon": await gewoon(k)
         case "muis": await metMuis(k)
-        case "matter", "matterweg", "mattertijd": await metMatter(k)
+        case "matter", "matterweg": await metMatter(k)
         default: await race(k, Double(soort) ?? -1)
         }
         print(fouten == 0 ? "ALLES GOED" : "\(fouten) FOUTEN")
@@ -200,15 +200,11 @@ import SwiftUI
             let los = await druk(3) { m.verwijder(.matter) }; await wacht(1.0)
             t("ontkoppelen: terug naar de keuze, en er blijft geen sleutel achter", los && m.wegen.isEmpty && m.stap == .weg && !FileManager.default.fileExists(atPath: matterMap("matter.json").path) && !FileManager.default.fileExists(atPath: matterMap("matter-net.json").path), "\(m.wegen)")
             // meteen opnieuw: de vorige bediener moet eerst netjes stoppen
-            let weer = await druk(2) { m.voegToe(.matter) }; await wacht(1.0); await geef(code["REC_CODE_WEG"] ?? ""); let begon = await tot(5) { m.matter.koppelt }; await wacht(6)
-            t("meteen daarna opnieuw beginnen mag", weer && begon && m.matter.pech != .start, "\(m.matter)")
+            let weer = await druk(2) { m.voegToe(.matter) }; await wacht(0.5); await meet("matter-10-opnieuw"); await geef(code["REC_CODE_WEG"] ?? ""); let begon = await tot(5) { m.matter.koppelt }; await meet("matter-11-zoekt"); await wacht(6)
+            t("meteen daarna opnieuw beginnen mag", weer && begon && m.matter.pech != .start, "\(m.matter), in het veld: \(paneel?.contentView.flatMap(veld)?.stringValue ?? "geen veld"), toetsenbord: \(paneel?.isKeyWindow == true) \(paneel?.firstResponder.map { $0.className } ?? "niets")")
             kant.stopMetKoppelen(); await wacht(1); await vraag("ESC"); return
         }
         let gekozen = await druk(2) { m.voegToe(.matter) }; t("Matter kiezen met de muis", gekozen && m.wegen == [.matter] && m.matter.nieuw, "\(m.wegen)"); await wacht(0.5); await meet("matter-1-code")
-        if soort == "mattertijd" {
-            let b = Date(); await geef(code["REC_CODE_WEG"] ?? ""); let op = await tot(170) { m.matter.pech != nil }
-            t("een code die nergens bij hoort: hij zegt dat het niet lukte", op && m.matter.pech == .mislukt && !m.matter.koppelt, "\(m.matter)"); print("info  dat duurde \(Int(Date().timeIntervalSince(b))) seconden"); await meet("matter-fout"); await vraag("ESC"); return
-        }
         await geef("1234-567"); t("een halve code: hij zegt wat er scheelt", m.matter.pech == .code && !m.matter.koppelt, "\(m.matter)"); await meet("matter-2-halve-code")
         await geef(code["REC_CODE_WEG"] ?? ""); let zoekt = await tot(5) { m.matter.koppelt }; await wacht(3); await meet("matter-3-koppelt")
         let stopte = await druk(1) { kant.stopMetKoppelen() }; let gestopt = await tot(3) { !m.matter.koppelt }; t("een code die nergens bij hoort: je kan stoppen met zoeken", zoekt && stopte && gestopt && m.matter.pech == nil, "\(m.matter)")

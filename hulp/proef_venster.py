@@ -2,13 +2,15 @@
 # Gebruik: proef_venster.py <app> <map voor de foto's> <muis> <soort> ...   soort = gewoon, muis of een aantal milliseconden
 import os, subprocess, sys
 def draai(app, foto, muis, soort, omgeving={}, antwoord={}):
-    """Eén keer het venster openen. antwoord: wat we zeggen of doen als de app daarom vraagt. Geeft True als de app zelf zegt dat alles goed is."""
+    """Eén keer het venster openen. foto: de map voor de schermfoto's, of leeg. antwoord: wat we zeggen of doen als de app daarom vraagt. Geeft True als de app zelf zegt dat alles goed is."""
     laatst = ''
-    bin, foto, muis = os.path.abspath(app) + '/Contents/MacOS/Rec-licht', os.path.abspath(foto), os.path.abspath(muis); os.makedirs(foto, exist_ok=True)
+    bin, foto, muis = os.path.abspath(app) + '/Contents/MacOS/Rec-licht', foto and os.path.abspath(foto), os.path.abspath(muis)
+    if foto: os.makedirs(foto, exist_ok=True)
     p = subprocess.Popen([bin, '--venster'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=dict(os.environ, REC_SOORT=soort, **omgeving))
     for r in p.stdout:
         w = r.split(); a = ''
-        if r.startswith('FOTO '): subprocess.run(['screencapture', '-x', '-R', ','.join(w[2:6]), '%s/venster-%s.png' % (foto, w[1])], timeout=20)
+        if r.startswith('FOTO '):
+            if foto: subprocess.run(['screencapture', '-x', '-R', ','.join(w[2:6]), '%s/venster-%s.png' % (foto, w[1])], timeout=20)
         elif r.startswith('KLIK '): subprocess.run([muis] + w[1:3], timeout=20)
         elif r.startswith('ESC'): subprocess.run([muis, 'esc'], timeout=20)
         elif r.startswith('TYP '): subprocess.run([muis, 'typ'] + w[1:], timeout=20)
