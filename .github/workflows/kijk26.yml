@@ -1,0 +1,25 @@
+name: Kijken op macOS 26 # tijdelijk
+on: { push: { branches-ignore: [main] } }
+permissions: { contents: write }
+concurrency: { group: kijk26, cancel-in-progress: true }
+jobs:
+  kijk:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: App
+        run: |
+          (cd app && swift build -c release --arch arm64 2>&1 | tail -3) && mkdir -p app/.build/samen && cp app/.build/arm64-apple-macosx/release/RecLicht app/.build/samen/RecLicht
+          curl -sSL -o p.zip https://github.com/natrixmusic/rec-light/releases/latest/download/Rec-licht-plugins.zip && ditto -x -k p.zip plugin-uit
+          python3 -m venv v && . v/bin/activate && pip -q install dmgbuild==2.0.0 && bash hulp/pak.sh 1 | tail -3
+          ditto uit/Rec-licht.app /Applications/Rec-licht.app; swiftc -O hulp/muis.swift -o muis; (cd hulp/matter && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Matter
+        run: mkdir -p naar; (sudo -H "$(which python3)" hulp/proef_matter.py /Applications/Rec-licht.app naar/venster ./muis 2>&1 || true) | tee naar/venster.txt
+      - name: Klaarzetten
+        if: always()
+        run: |
+          sudo chown -R "$(whoami)" naar; cd naar && git init -q -b uit && git add -A && git -c user.name=bouw -c user.email=bouw@localhost commit -qm "Kijken ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" uit:kijk-26-uit
