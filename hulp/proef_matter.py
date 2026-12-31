@@ -55,7 +55,7 @@ rood = {'ROOD': lambda: ' '.join(sorted(brug.rood() | lamp.rood()))}; codes = {'
 if 'tijd' in sys.argv[4:]: t('een code die nergens bij hoort', proef_venster.draai(APP, FOTO, MUIS, 'mattertijd', codes))
 t('koppelen met de muis', proef_venster.draai(APP, FOTO, MUIS, 'matter', codes, rood)); t('na de proef in het venster staat alles zoals het stond', wacht(lambda: terug() and terug1(), 3), [brug.zie(), lamp.zie()]); t('elk toestel kent nu één bediener', brug.netten == lamp.netten == 1, [brug.netten, lamp.netten])
 log = lambda w: subprocess.run(['log', 'show', '--last', '12m', '--info', '--debug', '--style', 'compact', '--predicate', 'process == "Rec-licht" AND eventMessage CONTAINS "%s"' % w], capture_output=True, text=True).stdout.count(w)
-print('info  Matter zocht %d keer op het netwerk en %d keer met Bluetooth' % (log('over DNS-SD'), log('over BLE')))
+keer = log('over DNS-SD'), log('over BLE'); t('Matter zoekt enkel op het netwerk, nooit met Bluetooth: daar hebben we de toelating niet voor', keer[0] > 0 and keer[1] == 0, keer)
 geheim = [map_ / 'matter.json', map_ / 'matter-net.json']; t('de sleutels staan in bestanden die enkel jij kan lezen', all(f.exists() and f.stat().st_mode & 0o777 == 0o600 for f in geheim), list(map_.glob('*')))
 def verbruik(): u, m = subprocess.run(['ps', '-o', 'time=,rss=', '-p', str(app.pid)], capture_output=True, text=True).stdout.split(); m2, s2 = u.split(':')[-2:]; return int(m2) * 60 + float(s2), int(m) // 1024
 app = start(); time.sleep(4); live = RecLicht.create_instance(song); loop(2.5); v = verbruik(); loop(15); v2 = verbruik(); print('info  in rust: %.1f%% van een processor, %d MB geheugen' % ((v2[0] - v[0]) / .15, v2[1])); song.record_mode = True

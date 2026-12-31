@@ -200,7 +200,7 @@ import SwiftUI
             let los = await druk(3) { m.verwijder(.matter) }; await wacht(1.0)
             t("ontkoppelen: terug naar de keuze, en er blijft geen sleutel achter", los && m.wegen.isEmpty && m.stap == .weg && !FileManager.default.fileExists(atPath: matterMap("matter.json").path) && !FileManager.default.fileExists(atPath: matterMap("matter-net.json").path), "\(m.wegen)")
             // meteen opnieuw: de vorige bediener moet eerst netjes stoppen
-            let weer = await druk(2) { m.voegToe(.matter) }; await geef(code["REC_CODE_WEG"] ?? ""); let begon = await tot(5) { m.matter.koppelt }; await wacht(6)
+            let weer = await druk(2) { m.voegToe(.matter) }; await wacht(1.0); await geef(code["REC_CODE_WEG"] ?? ""); let begon = await tot(5) { m.matter.koppelt }; await wacht(6)
             t("meteen daarna opnieuw beginnen mag", weer && begon && m.matter.pech != .start, "\(m.matter)")
             kant.stopMetKoppelen(); await wacht(1); await vraag("ESC"); return
         }

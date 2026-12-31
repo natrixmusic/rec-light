@@ -74,7 +74,7 @@ struct MatterBeeld: Equatable {
             while nog(), nu - begin < 20, !zoeker.nummers.contains(where: l.past) { try? await Task.sleep(nanoseconds: 200_000_000) }
             var nieuw: (id: UInt64, staat: MatterStaat)?
             for n in zoeker.nummers.filter(l.past) where nieuw == nil && nog() { // zelden meer dan één
-                if let id = try? await b.koppel(l.pin, n), let s = try? await b.lees(id, MatterVraag.lampen) { nieuw = (id, s) }
+                if let id = try? await b.koppel(l.pin, n), let s = try? await b.lees(id, MatterVraag.lampen) { nieuw = (id, s) } else { try? await Task.sleep(nanoseconds: 500_000_000) }
             }
             guard nog() else { return }
             guard let (id, s) = nieuw else { beeld.pech = .mislukt; return }
