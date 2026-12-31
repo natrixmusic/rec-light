@@ -17,7 +17,7 @@ jobs:
           python3 -m venv v && . v/bin/activate && pip -q install dmgbuild==2.0.0 && bash hulp/pak.sh 1 | tail -3
           ditto uit/Rec-licht.app /Applications/Rec-licht.app; swiftc -O hulp/muis.swift -o muis; (cd hulp/matter && npm ci --ignore-scripts --no-audit --no-fund)
       - name: Matter
-        run: mkdir -p naar; (sudo -H "$(which python3)" hulp/proef_matter.py /Applications/Rec-licht.app naar/venster ./muis 2>&1 || true) | tee naar/venster.txt
+        run: mkdir -p naar/venster; (sudo -H "$(which python3)" hulp/proef_matter.py /Applications/Rec-licht.app ./muis 2>&1 || true) | tee naar/venster.txt
       - name: Klaarzetten
         if: always()
         run: |
