@@ -148,6 +148,8 @@ final class MatterBediener: NSObject, MatterLijn, MTRDeviceControllerDelegate, M
     func lees(_ t: UInt64, _ wat: [MatterVraag]) async throws -> MatterStaat {
         try await binnen(wat.contains { $0.punt == nil } ? 25 : 8) { [self] e in // een hele bridge lezen duurt langer
             toestel(t).readAttributePaths(wat.map { MTRAttributeRequestPath(endpointID: $0.punt.map { NSNumber(value: $0) }, clusterID: NSNumber(value: $0.groep), attributeID: nil) }, eventPaths: nil, params: nil, queue: rij) { r, f in
+                print("praat lees \(wat.map { "\($0.punt ?? -1)/\($0.groep)" }) -> \(r?.count ?? -1) fout \(String(describing: f))")
+                if wat.contains(where: { $0.punt == 2 && $0.groep == 6 }), let r { for w in r.prefix(3) { print("praat   ", w) } }
                 guard let r else { e.klaar(.failure(f.map(Self.fout) ?? .stil)); return }
                 var s: MatterStaat = [:]
                 for w in r { if let p = w[MTRAttributePathKey] as? MTRAttributePath, let d = w[MTRDataKey] as? [String: Any] { s[MatterPlek(p.endpoint.intValue, p.cluster.intValue, p.attribute.intValue)] = MatterWaarde(d) } }
@@ -158,7 +160,7 @@ final class MatterBediener: NSObject, MatterLijn, MTRDeviceControllerDelegate, M
     func doe(_ t: UInt64, _ o: MatterOpdracht) async throws {
         let velden: [String: Any] = [MTRTypeKey: MTRStructureValueType, MTRValueKey: o.velden.enumerated().map { [MTRContextTagKey: NSNumber(value: $0.offset), MTRDataKey: [MTRTypeKey: MTRUnsignedIntegerValueType, MTRValueKey: NSNumber(value: $0.element)]] as [String: Any] }]
         let _: Bool = try await binnen(8) { [self] e in
-            toestel(t).invokeCommand(withEndpointID: NSNumber(value: o.punt), clusterID: NSNumber(value: o.groep), commandID: NSNumber(value: o.nummer), commandFields: velden, timedInvokeTimeout: nil, queue: rij) { _, f in e.klaar(f.map { .failure(Self.fout($0)) } ?? .success(true)) }
+            toestel(t).invokeCommand(withEndpointID: NSNumber(value: o.punt), clusterID: NSNumber(value: o.groep), commandID: NSNumber(value: o.nummer), commandFields: velden, timedInvokeTimeout: nil, queue: rij) { u, f in print("praat doe \(o) -> \(String(describing: u)) fout \(String(describing: f))"); e.klaar(f.map { .failure(Self.fout($0)) } ?? .success(true)) }
         }
     }
     /// Haalt Rec-licht weer uit het toestel. In je andere apps blijft het gewoon staan.
