@@ -1,0 +1,14 @@
+swift-driver version: 1.148.6 Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)
+Target: arm64-apple-macosx26.0
+=== release
+=== debug
+kijk standen ["88/1": Kern.MatterStand(aan: true, sterkte: Optional(150), modus: Optional(2), tint: Optional(30), volheid: Optional(90), x: Optional(20000), y: Optional(21000), wit: Optional(366), kan: Optional(16)), "77/2": Kern.MatterStand(aan: true, sterkte: Optional(100), modus: Optional(2), tint: Optional(30), volheid: Optional(90), x: Optional(20000), y: Optional(21000), wit: Optional(366), kan: Optional(25))]
+kijk rechtstreeks rood ["77/2 300/7 [45318, 20205, 0, 1, 1]", "77/2 8/4 [127, 0, 0, 0]"]
+kijk algemeen 1 Optional(false)
+kijk algemeen rood ["77/2 300/7 [45318, 20205, 0, 1, 1]", "77/2 8/4 [127, 0, 0, 0]"]
+kijk hoe nil
+kijk rond true ["77/2 300/7 [45318, 20205, 0, 1, 1]", "77/2 8/4 [127, 0, 0, 0]"] {"tijd":1798690112.755389,"lampen":{"77\/2":{"wit":366,"y":20205,"x":45318,"tint":30,"volheid":90,"modus":2,"aan":true,"kan":25,"sterkte":100}}}
+kijk hoe nil
+kijk terug ["77/2 300/7 [45318, 20205, 0, 1, 1]", "77/2 8/4 [127, 0, 0, 0]", "77/2 300/a [366, 0, 1, 1]", "77/2 8/4 [100, 0, 0, 0]"]
+goed  Matter: in een bridge kijken we enkel naar de lampen die je koos 
+ALLES GOED

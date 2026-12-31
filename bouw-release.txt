@@ -1,0 +1,4 @@
+Building for production...
+[4/6] Compiling Kern Daw.swift
+[5/7] Compiling Kernproef HueProef.swift
+Build of product 'Kernproef' complete! (30.17s)

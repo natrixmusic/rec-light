@@ -1,0 +1,11 @@
+Building for debugging...
+[5/12] Compiling Kern Kern.swift
+[6/12] Compiling Kern Lampen.swift
+[8/14] Compiling Kern Daw.swift
+[9/14] Compiling Kern Hue.swift
+[10/14] Compiling Kern Matter.swift
+[11/14] Compiling Kern Paneeltaal.swift
+[12/17] Compiling Kernproef MatterProef.swift
+[13/18] Compiling Kernproef main.swift
+[15/18] Compiling Kernproef HueProef.swift
+Build of product 'Kernproef' complete! (12.48s)
