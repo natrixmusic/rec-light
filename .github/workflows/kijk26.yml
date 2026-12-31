@@ -5,21 +5,11 @@ concurrency: { group: kijk26, cancel-in-progress: true }
 jobs:
   kijk:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - name: App
-        run: |
-          (cd app && swift build -c release --arch arm64 2>&1 | tail -3; .build/arm64-apple-macosx/release/Kernproef | grep -E "FOUT|ALLES" | tee ../kern.txt) && mkdir -p app/.build/samen && cp app/.build/arm64-apple-macosx/release/RecLicht app/.build/samen/RecLicht
-          curl -sSL -o p.zip https://github.com/natrixmusic/rec-light/releases/latest/download/Rec-licht-plugins.zip && ditto -x -k p.zip plugin-uit
-          python3 -m venv v && . v/bin/activate && pip -q install dmgbuild==2.0.0 && bash hulp/pak.sh 1 | tail -3
-          ditto uit/Rec-licht.app /Applications/Rec-licht.app; swiftc -O hulp/muis.swift -o muis; (cd hulp/matter && npm ci --ignore-scripts --no-audit --no-fund)
-      - name: Matter
-        run: mkdir -p naar/venster; (sudo -H "$(which python3)" hulp/proef_matter.py /Applications/Rec-licht.app ./muis 2>&1 || true) | tee naar/venster.txt; cp kern.txt naar/
-      - name: Klaarzetten
-        if: always()
-        run: |
-          sudo chown -R "$(whoami)" naar; cd naar && git init -q -b uit && git add -A && git -c user.name=bouw -c user.email=bouw@localhost commit -qm "Kijken ${{ github.run_number }}"
+      - run: |
+          mkdir -p naar; swift --version > naar/kern.txt 2>&1; cd app
+          for s in release debug; do echo "=== $s" >> ../naar/kern.txt; swift build -c $s --product Kernproef 2>&1 | grep -E "warning|error|Compiling|Build" >> ../naar/bouw-$s.txt; .build/$s/Kernproef | grep -E "FOUT|ALLES|kijk" >> ../naar/kern.txt || true; done
+          cd ../naar && git init -q -b uit && git add -A && git -c user.name=bouw -c user.email=bouw@localhost commit -qm "Kijken ${{ github.run_number }}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" uit:kijk-26-uit

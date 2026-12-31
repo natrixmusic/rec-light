@@ -72,6 +72,18 @@ func matterProef() async {
     await n.zet(bridge, b)
     var e: MatterStaat = [MatterPlek(0, 0x28, 1): .tekst("Merk"), MatterPlek(0, 0x28, 3): .tekst("Losse lamp")]; e.merge(lamp(1, 0x10C, naam: nil, aan: true, sterkte: 150, kan: 16)) { a, _ in a }
     await n.zet(los, e)
+    // tijdelijk: stap voor stap
+    do {
+        let s = try await h.standen(["77/2", "88/1"]); print("kijk standen", s)
+        await n.leeg(); try await h.rood("77/2", was: s["77/2"]!, sterkte: 50); print("kijk rechtstreeks rood", await n.log)
+        try await h.terug("77/2", naar: s["77/2"]!); await n.leeg()
+        func algemeen<B: Bediening>(_ b: B, _ l: String) async throws { let s = try await b.standen([l]); print("kijk algemeen", s.count, s[l].map { b.isRood($0) } as Any); try await b.rood(l, was: s[l]!, sterkte: 50) }
+        try await algemeen(h, "77/2"); print("kijk algemeen rood", await n.log); try await h.terug("77/2", naar: s["77/2"]!); await n.leeg()
+        let u = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kijk-\(getpid()).json")
+        let r = Roodzetter(h, onthoud: u, opnieuw: 0.1, herhaal: 5) { print("kijk hoe", $0 as Any) }
+        await r.zet(true, ["77/2"], sterkte: 50); print("kijk rond", await r.rond(), await n.log, (try? String(contentsOf: u, encoding: .utf8)) ?? "geen blad")
+        await r.zet(false, []); _ = await r.rond(); print("kijk terug", await n.log); await n.leeg()
+    } catch { print("kijk fout", error) }
 
     // de waarden van Apple
     let appel: [String: Any] = ["type": "Array", "value": [["data": ["type": "Structure", "value": [["contextTag": 0, "data": ["type": "UnsignedInteger", "value": 269]], ["contextTag": 1, "data": ["type": "UnsignedInteger", "value": 4]]]]]]]
