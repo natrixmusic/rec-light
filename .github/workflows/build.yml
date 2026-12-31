@@ -1,4 +1,5 @@
 # Bouwt en test alles op Macs van GitHub. Staat er in VERSIE een nieuw nummer, dan komt de download er vanzelf bij als alles goed is.
+# Het bouwen gebeurt op een Intel-Mac, want daar is er altijd een van vrij. Wat eruit komt, werkt op Apple silicon en op Intel.
 name: Build
 on:
   push: { branches: [main] }
@@ -20,8 +21,8 @@ jobs:
       - run: bash home-assistant/proef.sh ${{ matrix.ha }}
 
   mac:
-    runs-on: macos-15
-    timeout-minutes: 30
+    runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,7 +30,7 @@ jobs:
       - name: Script testen
         run: python3 ableton/test_script.py
       - name: App bouwen
-        run: bash hulp/bouw_app.sh && app/.build/arm64-apple-macosx/release/Kernproef
+        run: bash hulp/bouw_app.sh && app/.build/$(uname -m)-apple-macosx/release/Kernproef
       - name: Plugin van vorige keer
         id: plugin
         uses: actions/cache@v4
@@ -50,7 +51,7 @@ jobs:
 
   proef:
     needs: mac
-    strategy: { fail-fast: false, matrix: { mac: [macos-15, macos-15-intel, macos-26-intel] } }
+    strategy: { fail-fast: false, matrix: { mac: [macos-15-intel, macos-26-intel] } }
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 30
     steps: &proef
@@ -80,17 +81,18 @@ jobs:
         if: matrix.mac != 'macos-15-intel'
         run: "[ -x muis ] || swiftc -O hulp/muis.swift -o muis; python3 hulp/proef_venster.py /Applications/Rec-licht.app venster ./muis gewoon 0 120 muis"
 
-  proef-macos-26: # op Apple silicon heeft GitHub soms geen Mac met macOS 26 vrij, daarom wacht de download er niet op
+  proef-apple: # Macs met Apple silicon zijn bij GitHub soms urenlang bezet. Daarom wacht de download hier niet op: kijk zelf of dit groen is voor je iets samenvoegt.
     needs: mac
-    runs-on: macos-26
+    strategy: { fail-fast: false, matrix: { mac: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 30
     steps: *proef
 
   reaper:
     needs: mac
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 20
-    steps:
+    steps: &reaper
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: Rec-licht, path: in }
@@ -101,7 +103,13 @@ jobs:
           python3 hulp/proef_reaper.py /Applications/Rec-licht.app reaper
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: reaper, path: reaper }
+        with: { name: "reaper-${{ runner.arch }}", path: reaper }
+
+  reaper-apple:
+    needs: mac
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps: *reaper
 
   uitgave:
     if: github.ref == 'refs/heads/main'
