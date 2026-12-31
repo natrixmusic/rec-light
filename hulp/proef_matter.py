@@ -1,5 +1,5 @@
 # Matter op een echte Mac: de gebouwde app koppelt met de muis aan een nagebootste Matter-bridge en een losse lamp, en zet ze daarna rood tijdens een opname.
-# Eerst: npm ci in hulp/matter. Gebruik: sudo -H python3 hulp/proef_matter.py <app> <map voor de foto's> <muis, of nee> [tijd]
+# Eerst: npm ci in hulp/matter. Gebruik: sudo -H python3 hulp/proef_matter.py <app> <map voor de foto's> <muis> [tijd]
 # Als beheerder, want anders vraagt macOS op een scherm of de app je netwerk op mag, en op een bouwserver klikt niemand op Sta toe.
 import json, os, pathlib, subprocess, sys, tempfile, threading, time, types
 sys.dont_write_bytecode = True; hier = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, hier); import proef_venster
@@ -51,9 +51,11 @@ subprocess.run(['defaults', 'delete', 'me.natrix.reclicht'], capture_output=True
 subprocess.run(['screencapture', '-x', tempfile.mkdtemp() + '/x.png'], timeout=30); time.sleep(3) # de eerste schermfoto brengt een vraag van macOS naar voren, en die neemt het toetsenbord mee
 brug, lamp = Toestel(), Toestel(True); t('de nagebootste bridge en lamp staan klaar', brug.klaar and lamp.klaar and len(brug.code) == len(lamp.code) == 11 and len(brug.stand) == 4, brug.rest[-5:] + lamp.rest[-5:])
 voor, voor1 = brug.zie(), lamp.zie(); drie = {'Links', 'Rechts', 'REC-bord'}; terug = lambda: brug.zie() == voor; terug1 = lambda: lamp.zie() == voor1; alles = lambda: brug.rood() == drie and lamp.rood() == {'Proeflamp'}
-rood = {'ROOD': lambda: ' '.join(sorted(brug.rood() | lamp.rood()))}; codes = {'REC_CODE': brug.code, 'REC_CODE2': lamp.code, 'REC_CODE_WEG': WEG, 'REC_MUIS': os.path.basename(MUIS)}
+rood = {'ROOD': lambda: ' '.join(sorted(brug.rood() | lamp.rood()))}; codes = {'REC_CODE': brug.code, 'REC_CODE2': lamp.code, 'REC_CODE_WEG': WEG}
 if 'tijd' in sys.argv[4:]: t('een code die nergens bij hoort', proef_venster.draai(APP, FOTO, MUIS, 'mattertijd', codes))
 t('koppelen met de muis', proef_venster.draai(APP, FOTO, MUIS, 'matter', codes, rood)); t('na de proef in het venster staat alles zoals het stond', wacht(lambda: terug() and terug1(), 3), [brug.zie(), lamp.zie()]); t('elk toestel kent nu één bediener', brug.netten == lamp.netten == 1, [brug.netten, lamp.netten])
+log = lambda w: subprocess.run(['log', 'show', '--last', '12m', '--info', '--debug', '--style', 'compact', '--predicate', 'process == "Rec-licht" AND eventMessage CONTAINS "%s"' % w], capture_output=True, text=True).stdout.count(w)
+print('info  Matter zocht %d keer op het netwerk en %d keer met Bluetooth' % (log('over DNS-SD'), log('over BLE')))
 geheim = [map_ / 'matter.json', map_ / 'matter-net.json']; t('de sleutels staan in bestanden die enkel jij kan lezen', all(f.exists() and f.stat().st_mode & 0o777 == 0o600 for f in geheim), list(map_.glob('*')))
 def verbruik(): u, m = subprocess.run(['ps', '-o', 'time=,rss=', '-p', str(app.pid)], capture_output=True, text=True).stdout.split(); m2, s2 = u.split(':')[-2:]; return int(m2) * 60 + float(s2), int(m) // 1024
 app = start(); time.sleep(4); live = RecLicht.create_instance(song); loop(2.5); v = verbruik(); loop(15); v2 = verbruik(); print('info  in rust: %.1f%% van een processor, %d MB geheugen' % ((v2[0] - v[0]) / .15, v2[1])); song.record_mode = True

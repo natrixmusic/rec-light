@@ -15,9 +15,9 @@ struct MatterBeeld: Equatable {
     var anders: @MainActor () -> Void = {}
     private(set) var ploeg: Lampenploeg<MatterThuis>?
     private let bestand: URL, stand: URL, opslag: URL
-    private lazy var net = Netmag { [weak self] in self?.beeld.magOpNetwerk = $0 }
+    private lazy var zoeker = MatterZoeker { [weak self] in self?.beeld.magOpNetwerk = $0 }
     private var k: MatterKoppeling?, bediener: MatterBediener?, start: Task<MatterBediener?, Never>?, ruim: Task<Void, Never>?
-    private var rood = false, bezig = false, gesproken = -1000.0
+    private var rood = false, bezig = false, stopt = false, gesproken = -1000.0
     private var nu: Double { ProcessInfo.processInfo.systemUptime }
 
     init(map: URL) { bestand = map.appendingPathComponent("matter.json"); stand = map.appendingPathComponent("matter-stand.json"); opslag = map.appendingPathComponent("matter-net.json") }
@@ -60,36 +60,38 @@ struct MatterBeeld: Equatable {
     /// Klaar om een code te typen? Dan zoeken we al op het netwerk: zo vraagt je Mac meteen of dat mag.
     func vraagCode(_ aan: Bool) {
         beeld.nieuw = aan; beeld.pech = nil
-        if aan { net.begin("_matterc._udp") } else { net.stop() }
+        if aan { zoeker.begin() } else { zoeker.stop() }
     }
     func koppel(_ getypt: String) {
         guard !beeld.koppelt else { return }
-        guard let code = matterCode(getypt) else { beeld.pech = .code; return }
-        beeld.koppelt = true; beeld.pech = nil
+        guard let code = matterCode(getypt), let l = MatterLading(code) else { beeld.pech = .code; return }
+        beeld.koppelt = true; beeld.pech = nil; stopt = false
         Task {
             defer { beeld.koppelt = false }
             guard let b = await wek(), let ploeg else { return }
-            do {
-                let id = try await b.koppel(code), s = try await b.lees(id, MatterVraag.lampen)
-                guard bediener === b else { return } // intussen ontkoppeld
-                var t = MatterToestel(id: id, naam: matterNaam(s)), n = 1
-                while beeld.toestellen.contains(where: { $0.naam == t.naam }) { n += 1; t.naam = matterNaam(s) + " \(n)" }
-                let l = matterLampen(s, t)
-                guard !l.isEmpty else { beeld.pech = .geenLampen; await b.ontkoppel(id); return }
-                wijzig { $0.toestellen.append(t) }
-                beeld.toestellen.append(t); vraagCode(false)
-                ploeg.ververs(ploeg.keuze.alle + l)
-                if l.count == 1 { ploeg.kies(l[0], true) } // een losse lamp koppel je niet voor niets
-                ploeg.zie(true, "\(id)"); ploeg.open(true)
-            } catch {
-                let m = error as? MatterBediener.Mislukt
-                beeld.pech = m == .gestopt ? nil : m == .code ? .code : .mislukt
+            let begin = nu
+            @MainActor func nog() -> Bool { bediener === b && !stopt } // je klikte niet op Stop, en ontkoppelde niet alles
+            while nog(), nu - begin < 20, !zoeker.nummers.contains(where: l.past) { try? await Task.sleep(nanoseconds: 200_000_000) }
+            var nieuw: (id: UInt64, staat: MatterStaat)?
+            for n in zoeker.nummers.filter(l.past) where nieuw == nil && nog() { // zelden meer dan één
+                if let id = try? await b.koppel(l.pin, n), let s = try? await b.lees(id, MatterVraag.lampen) { nieuw = (id, s) }
             }
+            guard nog() else { return }
+            guard let (id, s) = nieuw else { beeld.pech = .mislukt; return }
+            var t = MatterToestel(id: id, naam: matterNaam(s)), n = 1
+            while beeld.toestellen.contains(where: { $0.naam == t.naam }) { n += 1; t.naam = matterNaam(s) + " \(n)" }
+            let lampen = matterLampen(s, t)
+            guard !lampen.isEmpty else { beeld.pech = .geenLampen; await b.ontkoppel(id); return }
+            wijzig { $0.toestellen.append(t) }
+            beeld.toestellen.append(t); vraagCode(false)
+            ploeg.ververs(ploeg.keuze.alle + lampen)
+            if lampen.count == 1 { ploeg.kies(lampen[0], true) } // een losse lamp koppel je niet voor niets
+            ploeg.zie(true, "\(id)"); ploeg.open(true)
         }
     }
-    func stopMetKoppelen() { bediener?.breekAf() }
+    func stopMetKoppelen() { stopt = true; bediener?.breekAf() }
     func vergeet() {
-        ploeg?.stop(2); net.stop()
+        ploeg?.stop(2); zoeker.stop(); stopMetKoppelen()
         let b = bediener, t = k?.toestellen ?? [], vorige = ruim, begon = start
         start = nil
         b?.vergeet() // vanaf nu schrijft hij niets meer op

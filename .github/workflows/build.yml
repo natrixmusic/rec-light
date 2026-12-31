@@ -71,14 +71,14 @@ jobs:
           python3 hulp/proef_mac.py /Applications/Rec-licht.app
       - name: Philips Hue met een nagebootste bridge
         run: sudo -H "$(which python3)" hulp/proef_hue.py /Applications/Rec-licht.app
-      - name: Matter met nagebootste lampen
-        env: { MUIS: "${{ matrix.mac == 'macos-15-intel' && 'nee' || './muis' }}" }
+      - name: Matter met nagebootste lampen # de Intel-Macs van GitHub hebben geen IPv6 en niets mag zich er melden op het netwerk, en Matter kan niet zonder
+        if: ${{ !contains(matrix.mac, 'intel') }}
         run: |
           swiftc -O hulp/muis.swift -o muis && (cd hulp/matter && npm ci --ignore-scripts --no-audit --no-fund)
-          sudo -H "$(which python3)" hulp/proef_matter.py /Applications/Rec-licht.app venster "$MUIS"
+          sudo -H "$(which python3)" hulp/proef_matter.py /Applications/Rec-licht.app venster ./muis; sudo chown -R "$(whoami)" venster
       - name: Het venster met een echte muis
         if: matrix.mac != 'macos-15-intel'
-        run: sudo chown -R "$(whoami)" venster; python3 hulp/proef_venster.py /Applications/Rec-licht.app venster ./muis gewoon 0 120 muis
+        run: "[ -x muis ] || swiftc -O hulp/muis.swift -o muis; python3 hulp/proef_venster.py /Applications/Rec-licht.app venster ./muis gewoon 0 120 muis"
 
   proef-macos-26: # op Apple silicon heeft GitHub soms geen Mac met macOS 26 vrij, daarom wacht de download er niet op
     needs: mac

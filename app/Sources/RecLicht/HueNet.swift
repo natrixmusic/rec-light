@@ -54,19 +54,10 @@ final class HueTelefoon: NSObject, HueLijn, URLSessionDelegate, @unchecked Senda
     }
 }
 
-/// Mag Rec-licht van macOS op je eigen netwerk? Zodra dit zoekt, vraagt je Mac het je de eerste keer.
-@MainActor final class Netmag {
-    private var zoeker: NWBrowser?
-    private let anders: @MainActor (Bool) -> Void
-    init(_ anders: @escaping @MainActor (Bool) -> Void) { self.anders = anders }
-    func begin(_ soort: String) {
-        guard zoeker == nil else { return }
-        let z = NWBrowser(for: .bonjour(type: soort, domain: nil), using: NWParameters())
-        z.stateUpdateHandler = { [weak self] s in let m = Self.mag(s); MainActor.assumeIsolated { self?.anders(m) } }
-        z.start(queue: .main); zoeker = z
-    }
-    func stop() { zoeker?.cancel(); zoeker = nil }
-    nonisolated static func mag(_ s: NWBrowser.State) -> Bool { if case let .waiting(f) = s, case let .dns(code) = f, code == -65570 { false } else { true } } // kDNSServiceErr_PolicyDenied
+/// Mag Rec-licht van macOS op je eigen netwerk?
+func magOpNetwerk(_ s: NWBrowser.State) -> Bool {
+    if case let .waiting(f) = s, case let .dns(code) = f, code == -65570 { return false } // kDNSServiceErr_PolicyDenied
+    return true
 }
 
 /// Zoekt Hue Bridges op je eigen netwerk. Er gaat niets naar het internet.
@@ -79,7 +70,7 @@ final class HueTelefoon: NSObject, HueLijn, URLSessionDelegate, @unchecked Senda
         stop()
         let z = NWBrowser(for: .bonjourWithTXTRecord(type: "_hue._tcp", domain: nil), using: NWParameters())
         z.stateUpdateHandler = { [weak self] s in
-            let mag = Netmag.mag(s)
+            let mag = magOpNetwerk(s)
             MainActor.assumeIsolated { self?.mag = mag }
         }
         z.browseResultsChangedHandler = { [weak self] _, wat in

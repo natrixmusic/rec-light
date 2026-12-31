@@ -39,7 +39,7 @@ extension Paneel {
     private func uitleg(_ p: MatterBeeld.Pech) -> String {
         switch p {
         case .mislukt where !model.matter.magOpNetwerk: nl("Je Mac laat Rec-licht niet op je netwerk. Zet Rec-licht aan bij Systeeminstellingen, Privacy en beveiliging, Lokaal netwerk.", en: "Your Mac keeps Rec-licht off your network. Turn on Rec-licht in System Settings, Privacy & Security, Local Network.")
-        case .code: nl("Dat is geen koppelcode. Een koppelcode heeft 11 cijfers.", en: "That is not a pairing code. A pairing code has 11 digits.")
+        case .code: nl("Die code klopt niet. Kijk de cijfers nog eens na: het zijn er 11.", en: "That code is not right. Check the digits: there are 11.")
         case .mislukt: nl("Dat lukte niet. Maak een nieuwe code in de app waar je lamp al in zit en typ die meteen, want ze werkt maar even. De code op de lamp zelf werkt hier niet.", en: "That did not work. Make a new code in the app that already has your light and type it right away, because it only works for a few minutes. The code on the light itself does not work here.")
         case .geenLampen: nl("In dat toestel zitten geen lampen.", en: "That device has no lights in it.")
         case .start: nl("Matter wil niet starten op deze Mac.", en: "Matter does not start on this Mac.")

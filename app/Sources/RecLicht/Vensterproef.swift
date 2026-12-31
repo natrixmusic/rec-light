@@ -101,7 +101,6 @@ import SwiftUI
         await muis(p.x, p.y); await wacht(1.0); t("klik opent weer", paneel != nil); await meet("3-heropend")
         await muis(p.x, p.y); await wacht(0.8); t("tweede klik sluit", paneel == nil)
         await muis(p.x, p.y); await wacht(0.8); t("en opent weer", paneel != nil)
-        func veld(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(veld).first }
         func keuze(_ v: NSView) -> NSSegmentedControl? { v as? NSSegmentedControl ?? v.subviews.lazy.compactMap(keuze).first }
         if let w = paneel, let f = w.contentView.flatMap(veld) {
             let q = w.convertToScreen(f.convert(f.bounds, to: nil))
@@ -138,32 +137,44 @@ import SwiftUI
         await muis(k[n].x, k[n].y); await wacht(0.6)
         return true
     }
+    /// Vanaf macOS 26 tekent SwiftUI de knoppen zelf. Dan vinden we ze niet, en doen we wat de knop doet.
+    private static let zonderKnoppen: Bool = { if #available(macOS 26, *) { return true } else { return false } }()
+    private static func druk(_ n: Int, _ soort: String = "AppKitButton", _ doe: () -> Void) async -> Bool {
+        guard zonderKnoppen else { return await klik(n, soort) }
+        doe(); await wacht(0.6); return true
+    }
+    private static func veld(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(veld).first }
+    /// Klikt in het veld, typt en drukt op Enter. false = er staat geen veld
+    private static func typ(_ t: String) async -> Bool {
+        guard let w = paneel, let f = w.contentView.flatMap(veld) else { return false }
+        let q = w.convertToScreen(f.convert(f.bounds, to: nil)); await muis(q.midX, q.midY); await wacht(0.5); await vraag("TYP \(t) enter"); await wacht(0.8)
+        return true
+    }
     private static func tot(_ s: Double, _ f: () -> Bool) async -> Bool { for _ in 0..<Int(s * 10) { if f() { return true }; await wacht(0.1) }; return f() }
 
     private static func metHue(_ p: CGPoint) async {
         m.toon([DawRij(daw: .live, stand: .gekoppeld)], stap: .weg, wegen: []); await wacht(0.3); await muis(p.x, p.y); await wacht(1.0); await meet("hue-1-langs-waar")
-        guard op("AppKitButton").count >= 5 else { print("info  op deze macOS tekent SwiftUI de knoppen zelf, dus dit deel slaan we over: \(op("AppKitButton").count)"); await vraag("ESC"); return }
-        let gekozen = await klik(1); t("Philips Hue kiezen met de muis", gekozen && m.wegen == [.hue], "\(m.wegen)")
+        if zonderKnoppen { print("info  op deze macOS klikken we niet op de knoppen") }
+        let kant = m.hueKant, gekozen = await druk(1) { m.voegToe(.hue) }; t("Philips Hue kiezen met de muis", gekozen && m.wegen == [.hue], "\(m.wegen)")
         var gevonden = await tot(12) { m.hue.fase == .knop || m.hue.fase == .nietGevonden }
         print("info  vanzelf gevonden op het netwerk: \(m.hue.fase == .knop ? "ja" : "nee")")
-        if m.hue.fase == .nietGevonden, let w = paneel {
-            func veld(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(veld).first }
+        if m.hue.fase == .nietGevonden {
             await wacht(0.5); await meet("hue-2-niet-gevonden")
-            if let f = w.contentView.flatMap(veld) { let q = w.convertToScreen(f.convert(f.bounds, to: nil)); await muis(q.midX, q.midY); await wacht(0.5); await vraag("TYP \(ProcessInfo.processInfo.environment["REC_HUE"]!) enter") }
+            let getypt = await typ(ProcessInfo.processInfo.environment["REC_HUE"]!); t("het adres van de bridge typen", getypt)
             gevonden = await tot(8) { m.hue.fase == .knop }
         }
         t("de bridge is gevonden", gevonden && m.hue.fase == .knop, "\(m.hue)"); await wacht(0.6); await meet("hue-3-knop")
         await vraag("KNOP"); let gekoppeld = await tot(8) { m.hue.fase == .gekoppeld && m.hue.keuze.alle.count == 5 }
         t("op de knop gedrukt: gekoppeld, met vijf lampen", gekoppeld && m.hue.keuze.open && !m.hue.keuze.klaar, "\(m.hue)"); await wacht(0.8); await meet("hue-4-lampen")
-        let namen = perKamer(m.hue.keuze.alle).flatMap(\.lampen).map(\.naam), vink = "FocusRingNSButton"
-        let links = await klik(namen.firstIndex(of: "Links") ?? 99, vink), rec = await klik(namen.firstIndex(of: "REC-bord") ?? 99, vink)
+        let lampen = perKamer(m.hue.keuze.alle).flatMap(\.lampen), vink = "FocusRingNSButton"; var links = false, rec = false
+        if let l = lampen.firstIndex(where: { $0.naam == "Links" }), let r = lampen.firstIndex(where: { $0.naam == "REC-bord" }) { links = await druk(l, vink) { kant.ploeg?.kies(lampen[l], true) }; rec = await druk(r, vink) { kant.ploeg?.kies(lampen[r], true) } }
         let bewaard = HueKoppeling.lees(Inrichten.instellingen.deletingLastPathComponent().appending(path: "hue.json"))?.lampen.map(\.naam).sorted() ?? []
         t("lampen aanvinken met de muis, en ze zijn bewaard", links && rec && bewaard == ["Links", "REC-bord"], "\(m.hue.keuze.gekozen) \(bewaard)")
-        let test = await klik(2); await wacht(0.8); let rood = await vraag("ROOD"); await wacht(3.2); let daarna = await vraag("ROOD")
+        let test = await druk(2) { kant.ploeg?.probeer() }; await wacht(0.8); let rood = await vraag("ROOD"); await wacht(3.2); let daarna = await vraag("ROOD")
         t("Test: drie seconden rood, en dan terug", test && rood == "Links REC-bord" && daarna.isEmpty, "\(rood) | \(daarna)")
-        let klaar = await klik(1); await wacht(0.8); t("Klaar: de lijst gaat dicht", klaar && m.hue.keuze.klaar && !m.hue.keuze.open, "\(m.hue)"); await meet("hue-5-klaar")
-        let weer = await klik(1); await wacht(0.8); t("en weer open", weer && m.hue.keuze.open); await meet("hue-6-weer-open")
-        let los = await klik(3); await wacht(0.8); t("Ontkoppelen: terug naar de keuze", los && m.wegen.isEmpty && m.stap == .weg && HueKoppeling.lees(Inrichten.instellingen.deletingLastPathComponent().appending(path: "hue.json")) == nil, "\(m.wegen)"); await meet("hue-7-ontkoppeld")
+        let klaar = await druk(1) { kant.ploeg?.open(false) }; await wacht(0.8); t("Klaar: de lijst gaat dicht", klaar && m.hue.keuze.klaar && !m.hue.keuze.open, "\(m.hue)"); await meet("hue-5-klaar")
+        let weer = await druk(1) { kant.ploeg?.open(true) }; await wacht(0.8); t("en weer open", weer && m.hue.keuze.open); await meet("hue-6-weer-open")
+        let los = await druk(3) { m.verwijder(.hue) }; await wacht(0.8); t("Ontkoppelen: terug naar de keuze", los && m.wegen.isEmpty && m.stap == .weg && HueKoppeling.lees(Inrichten.instellingen.deletingLastPathComponent().appending(path: "hue.json")) == nil, "\(m.wegen)"); await meet("hue-7-ontkoppeld")
         await vraag("ESC")
     }
 
@@ -176,18 +187,9 @@ import SwiftUI
         let kant = m.matterKant, code = ProcessInfo.processInfo.environment, vink = "FocusRingNSButton"
         m.toon([DawRij(daw: .live, stand: .gekoppeld)], stap: soort == "matterweg" ? .klaar : .weg, wegen: soort == "matterweg" ? [.matter] : [])
         if soort == "matterweg" { kant.begin() }
-        await wacht(0.3); if code["REC_MUIS"] == "nee" { k.performClick(nil) } else { await muis(f.midX, f.midY) }; await wacht(1.0)
-        let zelf = code["REC_MUIS"] == "nee" || op("AppKitButton").count < 5 // vanaf macOS 26 tekent SwiftUI de knoppen zelf: dan vinden we ze niet, en doen we wat de knop doet
-        if zelf { print("info  op deze Mac zonder muis, knoppen: \(op("AppKitButton").count)") }
-        func druk(_ n: Int, _ soort: String = "AppKitButton", _ doe: () -> Void) async -> Bool {
-            guard zelf else { return await klik(n, soort) }
-            doe(); await wacht(0.6); return true
-        }
-        func veld(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(veld).first }
-        func typ(_ c: String) async {
-            guard !zelf, let w = paneel, let f = w.contentView.flatMap(veld) else { kant.koppel(c); await wacht(0.8); return }
-            let q = w.convertToScreen(f.convert(f.bounds, to: nil)); await muis(q.midX, q.midY); await wacht(0.5); await vraag("TYP \(c) enter"); await wacht(0.8)
-        }
+        await wacht(0.3); await muis(f.midX, f.midY); await wacht(1.0)
+        if zonderKnoppen { print("info  op deze macOS klikken we niet op de knoppen") }
+        func geef(_ c: String) async { if await !typ(c) { t("er staat een veld om de code in te typen", false) } }
         if soort == "matterweg" {
             let er = await tot(25) { m.matter.keuze.leeft == true && !m.matter.keuze.stil.isEmpty }
             t("na een herstart kent hij alles nog, en hij zegt welke lamp niet antwoordt", er && m.matter.toestellen.map(\.naam) == ["Proefbridge", "Proeflamp"] && m.matter.keuze.gekozen.count == 4 && m.matter.keuze.alle.filter { m.matter.keuze.stil.contains($0.id) }.map(\.naam) == ["Proeflamp"], "\(m.matter)")
@@ -198,19 +200,19 @@ import SwiftUI
             let los = await druk(3) { m.verwijder(.matter) }; await wacht(1.0)
             t("ontkoppelen: terug naar de keuze, en er blijft geen sleutel achter", los && m.wegen.isEmpty && m.stap == .weg && !FileManager.default.fileExists(atPath: matterMap("matter.json").path) && !FileManager.default.fileExists(atPath: matterMap("matter-net.json").path), "\(m.wegen)")
             // meteen opnieuw: de vorige bediener moet eerst netjes stoppen
-            let weer = await druk(2) { m.voegToe(.matter) }; await typ(code["REC_CODE_WEG"] ?? ""); let begon = await tot(5) { m.matter.koppelt }; await wacht(6)
+            let weer = await druk(2) { m.voegToe(.matter) }; await geef(code["REC_CODE_WEG"] ?? ""); let begon = await tot(5) { m.matter.koppelt }; await wacht(6)
             t("meteen daarna opnieuw beginnen mag", weer && begon && m.matter.pech != .start, "\(m.matter)")
             kant.stopMetKoppelen(); await wacht(1); await vraag("ESC"); return
         }
         let gekozen = await druk(2) { m.voegToe(.matter) }; t("Matter kiezen met de muis", gekozen && m.wegen == [.matter] && m.matter.nieuw, "\(m.wegen)"); await wacht(0.5); await meet("matter-1-code")
         if soort == "mattertijd" {
-            let b = Date(); await typ(code["REC_CODE_WEG"] ?? ""); let op = await tot(170) { m.matter.pech != nil }
+            let b = Date(); await geef(code["REC_CODE_WEG"] ?? ""); let op = await tot(170) { m.matter.pech != nil }
             t("een code die nergens bij hoort: hij zegt dat het niet lukte", op && m.matter.pech == .mislukt && !m.matter.koppelt, "\(m.matter)"); print("info  dat duurde \(Int(Date().timeIntervalSince(b))) seconden"); await meet("matter-fout"); await vraag("ESC"); return
         }
-        await typ("1234-567"); t("een halve code: hij zegt wat er scheelt", m.matter.pech == .code && !m.matter.koppelt, "\(m.matter)"); await meet("matter-2-halve-code")
-        await typ(code["REC_CODE_WEG"] ?? ""); let zoekt = await tot(5) { m.matter.koppelt }; await wacht(3); await meet("matter-3-koppelt")
+        await geef("1234-567"); t("een halve code: hij zegt wat er scheelt", m.matter.pech == .code && !m.matter.koppelt, "\(m.matter)"); await meet("matter-2-halve-code")
+        await geef(code["REC_CODE_WEG"] ?? ""); let zoekt = await tot(5) { m.matter.koppelt }; await wacht(3); await meet("matter-3-koppelt")
         let stopte = await druk(1) { kant.stopMetKoppelen() }; let gestopt = await tot(3) { !m.matter.koppelt }; t("een code die nergens bij hoort: je kan stoppen met zoeken", zoekt && stopte && gestopt && m.matter.pech == nil, "\(m.matter)")
-        await typ(code["REC_CODE"] ?? ""); let gekoppeld = await tot(90) { m.matter.toestellen.count == 1 && m.matter.keuze.alle.count == 4 }
+        await geef(code["REC_CODE"] ?? ""); let gekoppeld = await tot(90) { m.matter.toestellen.count == 1 && m.matter.keuze.alle.count == 4 }
         t("de echte code: gekoppeld, met vier lampen", gekoppeld && m.matter.keuze.open && m.matter.toestellen[0].naam == "Proefbridge", "\(m.matter)"); await wacht(0.8); await meet("matter-4-lampen")
         let namen = perKamer(m.matter.keuze.alle).flatMap(\.lampen); var klikte = true
         for n in ["Links", "Rechts", "REC-bord"] { let i = namen.firstIndex { $0.naam == n } ?? 99, ok = await druk(i, vink) { kant.ploeg?.kies(namen[i], true) }; klikte = klikte && ok }
@@ -218,7 +220,7 @@ import SwiftUI
         t("lampen aanvinken met de muis, en ze zijn bewaard", klikte && q?.lampen.map(\.naam).sorted() == ["Links", "REC-bord", "Rechts"], "\(namen.map(\.naam)) \(m.matter.keuze.gekozen)")
         let test = await druk(2) { kant.ploeg?.probeer() }; await wacht(1.2); let rood = await vraag("ROOD"); await wacht(3.5); let daarna = await vraag("ROOD")
         t("Test: drie seconden rood, en dan terug", test && rood == "Links REC-bord Rechts" && daarna.isEmpty, "\(rood) | \(daarna)")
-        let nog = await druk(3) { kant.vraagCode(true) }; await typ(code["REC_CODE2"] ?? ""); let twee = await tot(90) { m.matter.toestellen.count == 2 }
+        let nog = await druk(3) { kant.vraagCode(true) }; await geef(code["REC_CODE2"] ?? ""); let twee = await tot(90) { m.matter.toestellen.count == 2 }
         t("nog een losse lamp erbij: die is meteen gekozen", nog && twee && m.matter.toestellen.last?.naam == "Proeflamp" && m.matter.keuze.alle.count == 5 && m.matter.keuze.lampen.contains { $0.naam == "Proeflamp" && $0.kleur }, "\(m.matter)"); await wacht(0.8); await meet("matter-5-twee-toestellen")
         let klaar = await druk(1) { kant.ploeg?.open(false) }; await wacht(0.8); t("Klaar: de lijst gaat dicht", klaar && m.matter.keuze.klaar && !m.matter.keuze.open, "\(m.matter)"); await meet("matter-6-klaar")
         await vraag("ESC"); kant.stop()

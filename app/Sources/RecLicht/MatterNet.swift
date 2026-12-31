@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Kern
 import Matter
+import Network
 import Security
 
 /// Onze eigen sleutel. Ze staat in een bestand dat enkel jij kan lezen: de sleutelhanger van macOS is er enkel voor apps met een betaald Apple-account.
@@ -38,9 +39,45 @@ private final class Eenmaal<T: Sendable>: @unchecked Sendable {
     func klaar(_ r: Result<T, Error>) { slot.withLock { let x = c; c = nil; return x }?.resume(with: r) }
 }
 
+/// Wat er in een koppelcode zit. Een getypte code noemt enkel het begin van het nummer van het toestel, een QR-code het hele nummer.
+struct MatterLading {
+    let pin: Int, nummer: Int, kort: Bool
+    init?(_ code: String) {
+        let l: MTRSetupPayload?
+        if #available(macOS 14.6, *) { l = MTRSetupPayload(payload: code) } else { l = try? MTRSetupPayload(onboardingPayload: code) }
+        guard let l else { return nil }
+        pin = l.setupPasscode.intValue; nummer = l.discriminator.intValue; kort = l.hasShortDiscriminator
+    }
+    func past(_ n: Int) -> Bool { kort ? n >> 8 == nummer : n == nummer }
+}
+
+/// Een toestel dat op een koppelcode wacht, roept dat zelf op je netwerk, met zijn nummer erbij. Er gaat niets naar het internet.
+@MainActor final class MatterZoeker {
+    private var zoeker: NWBrowser?
+    private let mag: @MainActor (Bool) -> Void // laat macOS ons op je netwerk?
+    private(set) var nummers: Set<Int> = []
+    init(_ mag: @escaping @MainActor (Bool) -> Void) { self.mag = mag }
+
+    func begin() {
+        guard zoeker == nil else { return }
+        let z = NWBrowser(for: .bonjourWithTXTRecord(type: "_matterc._udp", domain: nil), using: NWParameters())
+        z.stateUpdateHandler = { [weak self] s in
+            let m = magOpNetwerk(s)
+            MainActor.assumeIsolated { self?.mag(m) }
+        }
+        z.browseResultsChangedHandler = { [weak self] r, _ in
+            var n: Set<Int> = []
+            for x in r { if case let .bonjour(t) = x.metadata, t["CM"] != "0", let d = t["D"], let i = Int(d) { n.insert(i) } }
+            MainActor.assumeIsolated { self?.nummers = n }
+        }
+        z.start(queue: .main)
+        zoeker = z
+    }
+    func stop() { zoeker?.cancel(); zoeker = nil; nummers = [] }
+}
+
 /// Bedient lampen met het Matter-kader dat in macOS zelf zit. Rec-licht is dan een gewone Matter-bediener, naast de apps die je al gebruikt.
 final class MatterBediener: NSObject, MatterLijn, MTRDeviceControllerDelegate, MTRDeviceAttestationDelegate, @unchecked Sendable {
-    enum Mislukt: Error { case code, mislukt, gestopt } // code = dat is geen koppelcode
     private let rij = DispatchQueue(label: "me.natrix.reclicht.matter"), bediener: MTRDeviceController, opslag: MatterOpslag
     private var wacht: Eenmaal<UInt64>?, nieuw: UInt64 = 0
 
@@ -61,35 +98,32 @@ final class MatterBediener: NSObject, MatterLijn, MTRDeviceControllerDelegate, M
 
     // MARK: koppelen
 
-    /// Koppelt een toestel met de code die een andere app maakte. Het zit dan al op je netwerk, dus Bluetooth is niet nodig.
-    func koppel(_ code: String) async throws -> UInt64 {
-        let l: MTRSetupPayload?
-        if #available(macOS 14.6, *) { l = MTRSetupPayload(payload: code) } else { l = try? MTRSetupPayload(onboardingPayload: code) }
-        guard let lading = l else { throw Mislukt.code }
-        lading.discoveryCapabilities = .onNetwork
-        return try await withCheckedThrowingContinuation { c in
+    /// Koppelt een toestel dat op je netwerk op een code wacht. Het hele nummer moet erbij: anders zoekt het kader ook met Bluetooth,
+    /// en daar hebben we de toelating niet voor. Het toestel zit toch al op je netwerk.
+    func koppel(_ pin: Int, _ nummer: Int) async throws -> UInt64 {
+        try await withCheckedThrowingContinuation { c in
             rij.async { [self] in
                 let e = Eenmaal(c)
-                guard wacht == nil else { e.klaar(.failure(Mislukt.mislukt)); return }
+                guard wacht == nil else { e.klaar(.failure(MatterFout.stil)); return }
                 wacht = e; nieuw = UInt64.random(in: 1...0xFFFF_FFEF_FFFF_FFFF)
-                let id = nieuw
-                do { try bediener.setupCommissioningSession(with: lading, newNodeID: NSNumber(value: id)) } catch { klaar(.failure(Mislukt.code)) }
-                rij.asyncAfter(deadline: .now() + 150) { [self] in if nieuw == id { stopNu(.mislukt) } }
+                let id = nieuw, l = MTRSetupPayload(setupPasscode: NSNumber(value: pin), discriminator: NSNumber(value: nummer))
+                l.discoveryCapabilities = .onNetwork
+                do { try bediener.setupCommissioningSession(with: l, newNodeID: NSNumber(value: id)) } catch { klaar(.failure(error)) }
+                rij.asyncAfter(deadline: .now() + 100) { [self] in if nieuw == id { stopNu() } }
             }
         }
     }
-    func breekAf() { rij.async { [self] in stopNu(.gestopt) } }
-    private func stopNu(_ f: Mislukt) {
+    func breekAf() { rij.async { [self] in stopNu() } }
+    private func stopNu() {
         guard wacht != nil else { return }
-        klaar(.failure(f)) // eerst dit, want wat het kader daarna nog meldt, telt niet meer
+        klaar(.failure(MatterFout.stil)) // eerst dit, want wat het kader daarna nog meldt, telt niet meer
         try? bediener.cancelCommissioning(forNodeID: NSNumber(value: nieuw))
     }
     private func klaar(_ r: Result<UInt64, Error>) { let w = wacht; wacht = nil; w?.klaar(r) }
 
-    /// Niet gevonden, of de code werkt niet meer. Het kader maakt daar geen duidelijk verschil tussen.
-    func controller(_ c: MTRDeviceController, statusUpdate s: MTRCommissioningStatus) { if s == .failed { klaar(.failure(Mislukt.mislukt)) } }
+    func controller(_ c: MTRDeviceController, statusUpdate s: MTRCommissioningStatus) { if s == .failed { klaar(.failure(MatterFout.stil)) } }
     func controller(_ c: MTRDeviceController, commissioningSessionEstablishmentDone fout: (any Error)?) {
-        guard fout == nil else { klaar(.failure(Mislukt.mislukt)); return }
+        guard fout == nil else { klaar(.failure(MatterFout.stil)); return }
         let p = MTRCommissioningParameters()
         p.deviceAttestationDelegate = self
         p.failSafeTimeout = 120
