@@ -5,6 +5,7 @@ import Kern
 actor NepMatter: MatterLijn {
     private(set) var staat: [UInt64: MatterStaat] = [:]
     var log: [String] = [], stil: Set<UInt64> = [], doof: Set<Int> = [], traag = 0.002 // doof: luistert niet naar kleur of helderheid als ze uit staat. traag: zo lang wachten we op een toestel zonder stroom
+    var gelezen: [Int] = []
     func maakTraag(_ s: Double) { traag = s }
     func zet(_ t: UInt64, _ s: MatterStaat) { staat[t] = s }
     func maakStil(_ t: UInt64, _ s: Bool) { if s { stil.insert(t) } else { stil.remove(t) } }
@@ -16,10 +17,13 @@ actor NepMatter: MatterLijn {
         let s = staat[t]!, m = s[MatterPlek(p, 0x300, 8)]?.getal, k = m == 1 ? [3, 4] : m == 2 ? [7] : m == 0 ? [0, 1] : []
         return (["aan \(s[MatterPlek(p, 6, 0)]!.getal!)", "sterkte \(s[MatterPlek(p, 8, 0)]?.getal ?? -1)", "modus \(m ?? -1)"] + k.map { "\($0)=\(s[MatterPlek(p, 0x300, $0)]!.getal!)" }).joined(separator: " ")
     }
-    func lees(_ t: UInt64, _ groepen: [Int]) async throws -> MatterStaat {
+    func lees(_ t: UInt64, _ wat: [MatterVraag]) async throws -> MatterStaat {
+        guard wat.count <= 9 else { throw MatterFout.geweigerd } // meer hoeft een toestel niet aan te kunnen
         try? await Task.sleep(nanoseconds: stil.contains(t) ? UInt64(traag * 1e9) : 2_000_000)
         if stil.contains(t) { throw MatterFout.stil }
-        return staat[t]!.filter { groepen.contains($0.key.groep) }
+        let u = staat[t]!.filter { k in wat.contains { $0.groep == k.key.groep && ($0.punt ?? k.key.punt) == k.key.punt } }
+        gelezen.append(u.count)
+        return u
     }
     func doe(_ t: UInt64, _ o: MatterOpdracht) async throws {
         try? await Task.sleep(nanoseconds: stil.contains(t) ? UInt64(traag * 1e9) : 2_000_000)
@@ -87,7 +91,8 @@ func matterProef() async {
     t("Matter: alle soorten lampen worden rood", ok && nu, "\(await alles())")
     await r.zet(false, ids); let ook = await r.rond(), na = await alles()
     t("Matter: en ze gaan terug zoals ze stonden", ook && na == voor, "\n   \(voor)\n   \(na)")
-    await n.leeg(); await r.zet(true, ["77/2"], sterkte: 50); _ = await r.rond(); let l = await n.log; await r.zet(false, []); _ = await r.rond()
+    await n.leeg(); let eerder = await n.gelezen.count; await r.zet(true, ["77/2"], sterkte: 50); _ = await r.rond(); let l = await n.log, gelezen = await n.gelezen.dropFirst(eerder); await r.zet(false, []); _ = await r.rond()
+    t("Matter: in een bridge kijken we enkel naar de lampen die je koos", gelezen.first == 9, "\(gelezen)")
     t("Matter: de juiste opdrachten", l == ["77/2 300/7 [45318, 20205, 0, 1, 1]", "77/2 8/4 [127, 0, 0, 0]"], "\(l)")
     // een toestel zonder stroom houdt de andere niet tegen
     await n.maakStil(los, true); await r.zet(true, ids); let zonder = await r.rond(), zie2 = await n.zie(bridge, 2); await n.maakStil(los, false)

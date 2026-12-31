@@ -29,7 +29,17 @@ public struct MatterPlek: Hashable, Sendable {
 public typealias MatterStaat = [MatterPlek: MatterWaarde]
 public enum Groep { public static let aan = 0x06, sterkte = 0x08, bouw = 0x1D, basis = 0x28, overbrugd = 0x39, kleur = 0x300 }
 
-/// Iets wat we een toestel vragen. De velden zijn altijd getallen, op volgorde.
+/// Wat we willen weten: een groep, op één punt van het toestel of overal (nil).
+public struct MatterVraag: Equatable, Sendable {
+    public var punt: Int?, groep: Int
+    public init(_ punt: Int?, _ groep: Int) { self.punt = punt; self.groep = groep }
+    /// Alles wat we nodig hebben om de lampen in een toestel te vinden.
+    public static let lampen = [Groep.bouw, Groep.basis, Groep.overbrugd, Groep.aan, Groep.sterkte, Groep.kleur].map { MatterVraag(nil, $0) }
+    /// Gewoon even kijken of het toestel antwoordt.
+    public static let leeft = [MatterVraag(0, Groep.basis)]
+}
+
+/// Iets wat we een toestel vragen te doen. De velden zijn altijd getallen, op volgorde.
 public struct MatterOpdracht: Equatable, Sendable {
     public var punt: Int, groep: Int, nummer: Int, velden: [Int]
     public init(_ punt: Int, _ groep: Int, _ nummer: Int, _ velden: [Int] = []) { self.punt = punt; self.groep = groep; self.nummer = nummer; self.velden = velden }
@@ -101,7 +111,7 @@ public enum MatterFout: Error, Equatable, Sendable { case stil, geweigerd }
 
 /// Het gesprek zelf. In de app doet het Matter-kader van Apple dat, in de proef is het nagebootst.
 public protocol MatterLijn: Sendable {
-    func lees(_ toestel: UInt64, _ groepen: [Int]) async throws -> MatterStaat
+    func lees(_ toestel: UInt64, _ wat: [MatterVraag]) async throws -> MatterStaat
     func doe(_ toestel: UInt64, _ o: MatterOpdracht) async throws
 }
 
@@ -121,7 +131,10 @@ public actor MatterThuis: Bediening {
         let per = Dictionary(grouping: lampen.compactMap { l in Self.waar(l).map { (lamp: l, toestel: $0.toestel, punt: $0.punt) } }, by: \.toestel)
         var uit: [String: MatterStand] = [:], fout: Error?
         await withTaskGroup(of: (UInt64, Result<MatterStaat, Error>).self) { g in
-            for t in per.keys { g.addTask { [lijn] in do { return (t, .success(try await lijn.lees(t, [Groep.aan, Groep.sterkte, Groep.kleur]))) } catch { return (t, .failure(error)) } } }
+            for (t, l) in per {
+                let punten = l.map(\.punt)
+                g.addTask { [lijn] in do { return (t, .success(try await Self.staat(lijn, t, punten))) } catch { return (t, .failure(error)) } }
+            }
             for await (t, r) in g {
                 switch r {
                 case let .success(s): for l in per[t] ?? [] { uit[l.lamp] = MatterStand(s, punt: l.punt) }
@@ -131,6 +144,15 @@ public actor MatterThuis: Bediening {
         }
         if uit.isEmpty, let fout { throw fout }
         return uit
+    }
+    /// Enkel de lampen die je koos: in een bridge kunnen er tientallen zitten. Een toestel moet negen vragen tegelijk aankunnen, dus drie lampen per keer.
+    private static func staat(_ lijn: MatterLijn, _ t: UInt64, _ punten: [Int]) async throws -> MatterStaat {
+        var s: MatterStaat = [:]
+        for i in stride(from: 0, to: punten.count, by: 3) {
+            let vraag = punten[i..<min(i + 3, punten.count)].flatMap { p in [Groep.aan, Groep.sterkte, Groep.kleur].map { MatterVraag(p, $0) } }
+            s.merge(try await lijn.lees(t, vraag)) { $1 }
+        }
+        return s
     }
     public nonisolated func isRood(_ s: MatterStand) -> Bool { s.isRood }
     public func rood(_ lamp: String, was: MatterStand, sterkte: Int) async throws { try await stuur(lamp) { was.rood(sterkte, punt: $0) } }

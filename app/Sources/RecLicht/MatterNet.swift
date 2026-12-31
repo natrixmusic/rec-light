@@ -111,9 +111,9 @@ final class MatterBediener: NSObject, MatterLijn, MTRDeviceControllerDelegate, M
     private static func fout(_ f: any Error) -> MatterFout { (f as NSError).domain == MTRInteractionErrorDomain ? .geweigerd : .stil }
     private func toestel(_ t: UInt64) -> MTRBaseDevice { MTRBaseDevice(nodeID: NSNumber(value: t), controller: bediener) }
 
-    func lees(_ t: UInt64, _ groepen: [Int]) async throws -> MatterStaat {
-        try await binnen(8) { [self] e in
-            toestel(t).readAttributePaths(groepen.map { MTRAttributeRequestPath(endpointID: nil, clusterID: NSNumber(value: $0), attributeID: nil) }, eventPaths: nil, params: nil, queue: rij) { r, f in
+    func lees(_ t: UInt64, _ wat: [MatterVraag]) async throws -> MatterStaat {
+        try await binnen(wat.contains { $0.punt == nil } ? 25 : 8) { [self] e in // een hele bridge lezen duurt langer
+            toestel(t).readAttributePaths(wat.map { MTRAttributeRequestPath(endpointID: $0.punt.map { NSNumber(value: $0) }, clusterID: NSNumber(value: $0.groep), attributeID: nil) }, eventPaths: nil, params: nil, queue: rij) { r, f in
                 guard let r else { e.klaar(.failure(f.map(Self.fout) ?? .stil)); return }
                 var s: MatterStaat = [:]
                 for w in r { if let p = w[MTRAttributePathKey] as? MTRAttributePath, let d = w[MTRDataKey] as? [String: Any] { s[MatterPlek(p.endpoint.intValue, p.cluster.intValue, p.attribute.intValue)] = MatterWaarde(d) } }
@@ -129,7 +129,7 @@ final class MatterBediener: NSObject, MatterLijn, MTRDeviceControllerDelegate, M
     }
     /// Haalt Rec-licht weer uit het toestel. In je andere apps blijft het gewoon staan.
     func ontkoppel(_ t: UInt64) async {
-        guard let n = try? await lees(t, [0x3E])[MatterPlek(0, 0x3E, 5)]?.getal else { return }
+        guard let n = try? await lees(t, [MatterVraag(0, 0x3E)])[MatterPlek(0, 0x3E, 5)]?.getal else { return }
         try? await doe(t, MatterOpdracht(0, 0x3E, 0x0A, [n]))
     }
 }

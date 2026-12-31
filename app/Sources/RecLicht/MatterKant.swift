@@ -19,7 +19,6 @@ struct MatterBeeld: Equatable {
     private var k: MatterKoppeling?, bediener: MatterBediener?, start: Task<MatterBediener?, Never>?, ruim: Task<Void, Never>?
     private var rood = false, bezig = false, gesproken = -1000.0
     private var nu: Double { ProcessInfo.processInfo.systemUptime }
-    private static let alles = [Groep.bouw, Groep.basis, Groep.overbrugd, Groep.aan, Groep.sterkte, Groep.kleur]
 
     init(map: URL) { bestand = map.appendingPathComponent("matter.json"); stand = map.appendingPathComponent("matter-stand.json"); opslag = map.appendingPathComponent("matter-net.json") }
 
@@ -71,7 +70,7 @@ struct MatterBeeld: Equatable {
             defer { beeld.koppelt = false }
             guard let b = await wek(), let ploeg else { return }
             do {
-                let id = try await b.koppel(code), s = try await b.lees(id, Self.alles)
+                let id = try await b.koppel(code), s = try await b.lees(id, MatterVraag.lampen)
                 guard bediener === b else { return } // intussen ontkoppeld
                 var t = MatterToestel(id: id, naam: matterNaam(s)), n = 1
                 while beeld.toestellen.contains(where: { $0.naam == t.naam }) { n += 1; t.naam = matterNaam(s) + " \(n)" }
@@ -123,16 +122,16 @@ struct MatterBeeld: Equatable {
     func tik(paneel: Bool, muziek: Bool) {
         guard ploeg != nil, !beeld.toestellen.isEmpty else { return }
         let stil = nu - gesproken
-        if paneel && (beeld.keuze.leeft != true || !beeld.keuze.stil.isEmpty) ? stil > 6 : muziek && stil > 45 { kijk() }
+        if paneel && (beeld.keuze.leeft != true || !beeld.keuze.stil.isEmpty) ? stil > 6 : muziek && stil > 45 { kijk(alles: false) }
     }
-    /// Vraagt elk toestel naar haar lampen. Wie niet antwoordt, houdt de lampen die we al kenden.
-    func kijk() {
+    /// Vraagt elk toestel naar haar lampen, of enkel of het nog antwoordt. Wie niet antwoordt, houdt de lampen die we al kenden.
+    func kijk(alles: Bool = true) {
         guard let b = bediener, let ploeg, !bezig, !beeld.koppelt, !beeld.toestellen.isEmpty else { return }
         bezig = true; gesproken = nu
         let toestellen = beeld.toestellen
         Task {
             await withTaskGroup(of: (MatterToestel, [Lamp]?).self) { g in
-                for t in toestellen { g.addTask { (t, (try? await b.lees(t.id, Self.alles)).map { matterLampen($0, t) }) } }
+                for t in toestellen { g.addTask { (t, (try? await b.lees(t.id, alles ? MatterVraag.lampen : MatterVraag.leeft)).map { alles ? matterLampen($0, t) : [] }) } }
                 for await (t, l) in g where bediener === b && beeld.toestellen.contains(t) {
                     if let l, !l.isEmpty { ploeg.ververs(beeld.toestellen.flatMap { x in x == t ? l : ploeg.keuze.alle.filter { $0.id.hasPrefix("\(x.id)/") } }) }
                     ploeg.zie(l != nil, "\(t.id)")
@@ -144,7 +143,7 @@ struct MatterBeeld: Equatable {
 
     /// Alleen voor de foto's en de proef: doet alsof.
     func toon(_ b: MatterBeeld) {
-        struct Niemand: MatterLijn { func lees(_ t: UInt64, _ g: [Int]) async throws -> MatterStaat { throw MatterFout.stil }; func doe(_ t: UInt64, _ o: MatterOpdracht) async throws { throw MatterFout.stil } }
+        struct Niemand: MatterLijn { func lees(_ t: UInt64, _ wat: [MatterVraag]) async throws -> MatterStaat { throw MatterFout.stil }; func doe(_ t: UInt64, _ o: MatterOpdracht) async throws { throw MatterFout.stil } }
         ploeg = b.toestellen.isEmpty ? nil : Lampenploeg(MatterThuis(Niemand()), b.keuze, onthoud: stand.appendingPathExtension("proef"), bewaar: { _ in }, anders: { [weak self] q in self?.beeld.keuze = q }, hoe: { _, _ in })
         beeld = b
     }
