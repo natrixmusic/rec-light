@@ -45,6 +45,7 @@ extension Regel where Rechts == EmptyView { init(kleur: Color, naam: String, sta
 struct Paneel: View {
     @ObservedObject var model: Model
     @State private var adres = ""
+    @State private var erbij = false // kies je er nog lampen bij?
     @FocusState private var typt: Bool
     private let losVanSchijf: Bool
     private static let versie = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -61,7 +62,7 @@ struct Paneel: View {
         }
     }
     private var uitleg: String {
-        if model.waar != .niets { return model.thuis == false ? nl("Home Assistant antwoordt niet", en: "Home Assistant does not answer") : nl("Je lampen zijn rood", en: "Your lights are red") }
+        if model.waar != .niets { return model.stil.map { nl("\($0.toestel) antwoordt niet", en: "\($0.toestel) does not answer") } ?? nl("Je lampen zijn rood", en: "Your lights are red") }
         if model.stap != .klaar { return nl("Nog even instellen", en: "A few steps to go") }
         return nl("Wordt vanzelf rood bij een opname", en: "Turns red when you record")
     }
@@ -84,7 +85,9 @@ struct Paneel: View {
             if losVanSchijf { kader(nl("Sleep Rec-licht eerst naar de map Programma's en open hem daar.", en: "First drag Rec-licht to the Applications folder and open it there.")) }
             Divider()
             VStack(alignment: .leading, spacing: 9) {
-                thuis
+                if model.stap == .weg { kiesWeg }
+                ForEach(model.wegen, id: \.self) { w in switch w { case .hue: hue; case .matter: matter; case .ha: thuis } }
+                if model.stap == .klaar, model.wegen.count < Weg.allCases.count, !model.kiest { nogLampen }
                 programmas
                 Regel(kleur: model.midiKlaar ? .green : .gray, naam: "MIDI", stand: model.leert ? nl("Druk op je knop…", en: "Press your button…") : model.regel?.tekst ?? nl("Poort “Rec-licht”", en: "Port “Rec-licht”")) {
                     Button(model.leert ? "Stop" : model.regel == nil ? nl("Leer", en: "Learn") : nl("Wis", en: "Clear")) { model.regel == nil || model.leert ? model.leer() : model.vergeetMidi() }.controlSize(.small)
@@ -121,8 +124,29 @@ struct Paneel: View {
         .padding(16)
         .frame(width: 330)
         .onAppear { adres = model.inst.adres }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in model.kijkScript(); model.kijkThuis() } // telkens je het paneel opent
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in model.kijkScript(); model.kijkLampen() } // telkens je het paneel opent
         .onChange(of: model.inst.adres) { _, n in adres = n }
+    }
+
+    private var kiesWeg: some View {
+        stap(nl("Waarmee bedien je je lampen? Lampen van andere merken werken met Matter of met Home Assistant.", en: "How do you control your lights? Lights of other brands work with Matter or with Home Assistant.")) {
+            ForEach(Weg.allCases, id: \.self) { w in Button(w.naam) { model.voegToe(w) }.buttonStyle(.borderedProminent) }
+        }
+    }
+    @ViewBuilder private var nogLampen: some View {
+        if erbij {
+            kader(nl("Waarmee bedien je die andere lampen?", en: "How do you control those other lights?")) {
+                ForEach(Weg.allCases.filter { !model.wegen.contains($0) }, id: \.self) { w in Button(w.naam) { erbij = false; model.voegToe(w) } }
+                Button(nl("Terug", en: "Back")) { erbij = false }.buttonStyle(.link)
+            }
+        } else {
+            Button(nl("Voeg andere lampen toe", en: "Add other lights")) { erbij = true }.buttonStyle(.link).font(.callout).padding(.leading, 17)
+        }
+    }
+    /// Terug naar de keuze bij de eerste keer, of een van de twee weer weghalen.
+    @ViewBuilder func weg(_ w: Weg) -> some View {
+        if model.stap == .adres { Button(nl("Terug", en: "Back")) { model.verwijder(w) } }
+        else if model.wegen.count > 1 { Button(nl("Verwijder", en: "Remove")) { model.verwijder(w) } }
     }
 
     @ViewBuilder private var thuis: some View {
@@ -132,8 +156,9 @@ struct Paneel: View {
             TextField("192.168.1.20", text: $adres).textFieldStyle(.roundedBorder).focused($typt).onSubmit { model.zetAdres(adres) }
                 .onChange(of: typt) { _, nu in if !nu, adres != model.inst.adres { model.zetAdres(adres) } }
                 .accessibilityLabel(nl("Intern IP-adres van Home Assistant", en: "Internal IP address of Home Assistant"))
+            weg(.ha)
         }.padding(.leading, 17)
-        switch model.stap {
+        switch model.haStap {
         case .adres:
             stap(nl("Plak of typ hierboven het interne IP-adres van je Home Assistant en druk op Enter. Je vindt het in Home Assistant bij Instellingen, Systeem, Netwerk, onder **Lokaal netwerk**.", en: "Paste or type the internal IP address of your Home Assistant above and press Return. You find it in Home Assistant under Settings, System, Network, at **Local network**."),
                  nl("Vraagt je Mac of Rec-licht apparaten op je netwerk mag zoeken? Kies dan Sta toe.", en: "Does your Mac ask if Rec-licht may find devices on your network? Choose Allow."))
@@ -211,14 +236,18 @@ struct Paneel: View {
     }
 
     // Een kader met wat je nu moet doen. Bij de eerste keer staat erboven bij de hoeveelste stap dat is.
-    private var stapKop: String? { model.stap == .klaar ? nil : nl("Stap \(model.stap.rawValue) van 3", en: "Step \(model.stap.rawValue) of 3") }
-    private func stap(_ tekst: String, _ extra: String? = nil) -> some View { vak { woorden(tekst, extra, stapKop) } }
-    private func stap<K: View>(_ tekst: String, @ViewBuilder _ knoppen: () -> K) -> some View {
+    private var stapKop: String? { model.stap == .klaar ? nil : nl("Stap \(model.stap.nummer) van 3", en: "Step \(model.stap.nummer) of 3") }
+    func stap(_ tekst: String, _ extra: String? = nil) -> some View { vak { woorden(tekst, extra, stapKop) } }
+    func stap<K: View>(_ tekst: String, @ViewBuilder _ knoppen: () -> K) -> some View {
         let k = knoppen()
         return vak { woorden(tekst, nil, stapKop); HStack(spacing: 8) { k } }
     }
-    private func kader(_ tekst: String) -> some View { vak { woorden(tekst, nil, nil) } }
-    private func kader<K: View>(_ tekst: String, @ViewBuilder _ knoppen: () -> K) -> some View {
+    func stap<K: View>(_ tekst: String, _ extra: String?, @ViewBuilder _ onder: () -> K) -> some View {
+        let k = onder()
+        return vak { woorden(tekst, extra, stapKop); k }
+    }
+    func kader(_ tekst: String) -> some View { vak { woorden(tekst, nil, nil) } }
+    func kader<K: View>(_ tekst: String, @ViewBuilder _ knoppen: () -> K) -> some View {
         let k = knoppen()
         return vak { woorden(tekst, nil, nil); HStack(spacing: 8) { k } }
     }

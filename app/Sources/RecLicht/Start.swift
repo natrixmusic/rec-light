@@ -4,7 +4,7 @@ import Kern
 @main enum Start {
     @MainActor static func main() {
         let a = CommandLine.arguments
-        if let i = a.firstIndex(of: "--foto"), a.count > i + 1 { Foto.maak(in: a[i + 1]); return }
+        if let i = a.firstIndex(of: "--foto"), a.count > i + 1 { Foto.maak(in: a[i + 1], enkel: Array(a.dropFirst(i + 2))); return }
         if a.contains("--proef") { Zelftest.start(); return }
         let app = NSApplication.shared, w = Wacht()
         app.setActivationPolicy(.accessory)
@@ -16,9 +16,17 @@ import Kern
 
 @MainActor final class Wacht: NSObject, NSApplicationDelegate {
     private(set) var balk: Balk?
+    private var signalen: [DispatchSourceSignal] = []
     func applicationDidFinishLaunching(_ n: Notification) {
         if Vensterproef.aan { balk = Balk(model: .een); Task { await Vensterproef.loop() }; return }
         guard Model.een.begin() else { NSApp.terminate(nil); return } // er draait er al een
+        for s in [SIGTERM, SIGINT] { // ook als macOS de app zo stopt, moeten je lampen eerst nog terug
+            signal(s, SIG_IGN)
+            let b = DispatchSource.makeSignalSource(signal: s, queue: .main)
+            b.setEventHandler { NSApp.terminate(nil) }
+            b.resume()
+            signalen.append(b)
+        }
         balk = Balk(model: .een)
         let d = UserDefaults.standard, versie = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         if d.string(forKey: "versie") != versie { // de eerste keer, en na elke update: laat zien waar hij zit en wat er nog moet gebeuren

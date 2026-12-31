@@ -42,7 +42,7 @@ import SwiftUI
         model.paneelOpen = true
         venster.toon(onder: plek, op: scherm)
         licht(true)
-        buiten = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in MainActor.assumeIsolated { self?.sluit() } }
+        buiten = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in MainActor.assumeIsolated { self?.ernaast() } }
     }
     func sluit() {
         guard venster.isVisible else { return }
@@ -57,7 +57,9 @@ import SwiftUI
         item.button?.highlight(aan)
         for s in [0.05, 0.2] { DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in guard let self else { return }; self.item.button?.highlight(self.venster.isVisible) } }
     }
-    func windowDidResignKey(_ n: Notification) { sluit() }
+    /// Terwijl je iets koppelt blijft het paneel staan: macOS kan vragen of Rec-licht je netwerk op mag, of je zoekt een adres op in je browser. Een klik op het icoon sluit het wel.
+    private func ernaast() { if model.stap != .adres, ![.zoekt, .knop].contains(model.hue.fase), !model.matter.nieuw { sluit() } }
+    func windowDidResignKey(_ n: Notification) { ernaast() }
 }
 
 /// Een paneel dat Live niet naar achter duwt en altijd even groot is als zijn inhoud.

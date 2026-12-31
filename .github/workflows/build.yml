@@ -52,7 +52,7 @@ jobs:
     needs: mac
     strategy: { fail-fast: false, matrix: { mac: [macos-15, macos-15-intel, macos-26-intel] } }
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps: &proef
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -69,14 +69,21 @@ jobs:
         run: |
           python3 -m venv v && . v/bin/activate && pip -q install mido==1.3.3 python-rtmidi==1.5.8
           python3 hulp/proef_mac.py /Applications/Rec-licht.app
+      - name: Philips Hue met een nagebootste bridge
+        run: sudo -H "$(which python3)" hulp/proef_hue.py /Applications/Rec-licht.app
+      - name: Matter met nagebootste lampen
+        env: { MUIS: "${{ matrix.mac == 'macos-15-intel' && 'nee' || './muis' }}" }
+        run: |
+          swiftc -O hulp/muis.swift -o muis && (cd hulp/matter && npm ci --ignore-scripts --no-audit --no-fund)
+          sudo -H "$(which python3)" hulp/proef_matter.py /Applications/Rec-licht.app venster "$MUIS"
       - name: Het venster met een echte muis
         if: matrix.mac != 'macos-15-intel'
-        run: swiftc -O hulp/muis.swift -o muis && python3 hulp/proef_venster.py /Applications/Rec-licht.app venster ./muis gewoon 0 120 muis
+        run: sudo chown -R "$(whoami)" venster; python3 hulp/proef_venster.py /Applications/Rec-licht.app venster ./muis gewoon 0 120 muis
 
   proef-macos-26: # op Apple silicon heeft GitHub soms geen Mac met macOS 26 vrij, daarom wacht de download er niet op
     needs: mac
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps: *proef
 
   reaper:

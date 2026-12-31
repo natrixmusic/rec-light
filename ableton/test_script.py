@@ -94,5 +94,12 @@ n = len(post); s.record_mode = True; t('en dan werkt het', tot(lambda: len(post)
 bewaar(home_assistant='nog.local', poort=srv.server_port, webhook='x'); del opgezocht[:]; r = M.RecLicht(s); e = time.time() + 1.2
 while time.time() < e: zeg(app, van='app', opname=False); loop(.1)
 t('met de app erbij zoekt het script nooit zelf', not opgezocht); r.disconnect()
+# de lampen hangen niet aan Home Assistant maar aan de app zelf
+bewaar(home_assistant='127.0.0.1', poort=srv.server_port, webhook='x', wegen=['hue']); r = M.RecLicht(s); loop(.2); n = len(post); s.record_mode = True; loop(.7)
+t('enkel Hue: het script stuurt niets naar Home Assistant', len(post) == n); t('en vraagt een keer om de app te openen', [l for l in r.log if 'open the Rec-licht app' in l] == ['balk: Rec-licht: open the Rec-licht app, it controls your lights'])
+bewaar(home_assistant='127.0.0.1', poort=srv.server_port, webhook='x', wegen=['hue', 'ha']); r.gekeken = 0; t('allebei: dan wel', tot(lambda: len(post) > n)); s.record_mode = False; tot(lambda: post[-1][1]['opname'] is False)
+bewaar(home_assistant='127.0.0.1', poort=srv.server_port, webhook='x', wegen=['hue'], taal='nl'); r.gekeken = 0; loop(.2); n = len(post); leeg(app); s.record_mode = True; e = time.time() + 1
+while time.time() < e: zeg(app, van='app', opname=True); loop(.1)
+t('met de app erbij: gewoon stil', len(post) == n and not any('open de app' in l for l in r.log) and leeg(app)[-1]['opname'] is True); t('de app gaat dicht: dan vraagt hij het in het Nederlands', tot(lambda: any('open de app Rec-licht' in l for l in r.log)) and len(post) == n); r.disconnect()
 for n, v in ok: print('goed ' if v else 'FOUT ', n)
 sys.exit(sum(not v for n, v in ok))

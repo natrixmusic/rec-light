@@ -3,7 +3,7 @@ import Foundation
 import Kern
 
 var fouten = 0
-func t(_ n: String, _ ok: Bool) { print(ok ? "goed " : "FOUT ", n); if !ok { fouten += 1 } }
+func t(_ n: String, _ ok: Bool, _ x: String = "") { print(ok ? "goed " : "FOUT ", n, ok ? "" : x); if !ok { fouten += 1 } }
 func s(_ j: String) -> Seintje { Seintje(Data(j.utf8))! }
 
 t("na de installatie is alles Engels", Taal.nu == .en && Instellingen().spreekt == .en && nl("ja", en: "yes") == "yes")
@@ -27,6 +27,7 @@ t("Live gaat dicht", o.waar(30.2) == .niets && o.script(30.2) == nil)
 t("rommel", Seintje(Data("rommel".utf8)) == nil && Seintje(Data("{}".utf8)) == nil && Seintje(Data("[1]".utf8)) == nil)
 t("app naar plugin en terug", Seintje(Seintje.vanApp(.midi, thuis: false))! == s(#"{"van":"app","opname":true,"waar":"midi","ha":false}"#))
 
+t("app zegt wat er niet antwoordt", String(decoding: Seintje.vanApp(.midi, thuis: true, stil: "Hue Bridge"), as: UTF8.self).contains(#""stil":"Hue Bridge""#) && !String(decoding: Seintje.vanApp(.midi, thuis: true), as: UTF8.self).contains("stil"))
 let ap = try JSONSerialization.jsonObject(with: Seintje.vanApp(.niets, thuis: true, adres: "huis.local:81", antwoord: false)) as! [String: Any]
 t("app zegt welk adres ze gebruikt en of het antwoordt", ap["adres"] as? String == "huis.local:81" && ap["antwoord"] as? Bool == false && !String(decoding: Seintje.vanApp(.niets, thuis: true), as: UTF8.self).contains("antwoord"))
 
@@ -90,10 +91,12 @@ t("onzin geweigerd", !i.zetAdres("") && !i.zetAdres("a b") && !i.zetAdres("1.2.3
 t("stand van een DAW", DawStand(leeft: true, ooit: false, klaar: false, open: nil) == .gekoppeld && DawStand(leeft: false, ooit: false, klaar: true, open: 5) == .los && DawStand(leeft: false, ooit: true, klaar: true, open: nil) == .dicht && DawStand(leeft: false, ooit: true, klaar: true, open: 20) == .start && DawStand(leeft: false, ooit: true, klaar: true, open: 90) == .los && DawStand(leeft: false, ooit: true, klaar: false, open: nil) == .los)
 t("versies", ouder("1.1", "1.2") && ouder("1.9", "1.10") && !ouder("1.2", "1.2"))
 Taal.nu = .en; t("Engels", nl("ja", en: "yes") == "yes" && m.regel?.tekst == "CC 20, channel 4"); Taal.nu = .nl
-t("stappen", Stap(ooitThuis: false, lampen: false, daw: false) == .adres && Stap(ooitThuis: true, lampen: false, daw: true) == .lampen && Stap(ooitThuis: true, lampen: true, daw: false) == .daw && Stap(ooitThuis: true, lampen: true, daw: true) == .klaar && Stap.daw.rawValue == 3)
+t("stappen", Stap(gevonden: false, lampen: false) == .adres && Stap(gevonden: true, lampen: false) == .lampen && Stap(gevonden: true, lampen: true) == .klaar && Stap([], daw: false) == .weg && Stap([.lampen], daw: true) == .lampen && Stap([.adres, .klaar], daw: false) == .daw && Stap([.klaar], daw: true) == .klaar && Stap.weg.nummer == 1 && Stap.adres.nummer == 1 && Stap.daw.nummer == 3)
+t("langs waar gaan de lampen?", try i.wegen == nil && !String(decoding: JSONEncoder().encode(i), as: UTF8.self).contains("wegen") && JSONDecoder().decode(Instellingen.self, from: Data(#"{"wegen":["hue","iets nieuws","ha"]}"#.utf8)).wegen == [.hue, .ha])
 t("bericht aan Home Assistant", bericht(.session)["recording"] as? Bool == true && bericht(.session)["source"] as? String == "session" && bericht(.niets)["recording"] as? Bool == false && bericht(.niets)["opname"] as? Bool == false)
 t("blueprint openen", i.blueprint?.absoluteString == "http://10.0.0.5:8123/_my_redirect/blueprint_import?blueprint_url=https://github.com/natrixmusic/rec-light/blob/main/home-assistant/rec-licht-nl.yaml")
 let u = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("rec-proef-\(getpid())/instellingen.json"); i.webhook = "x"; try i.bewaar(u); t("bewaren en lezen", Instellingen.lees(u) == i); try Data(#"{"poort":1}"#.utf8).write(to: u); t("oud bestand", Instellingen.lees(u).poort == 1 && Instellingen.lees(u).webhook == "rec-licht"); try? FileManager.default.removeItem(at: u.deletingLastPathComponent())
 let cfg = #"<Ableton><ContentLibrary><UserLibrary><LibraryProject Id="0"><ProjectLocation /><ProjectName Value="User Library" /><DisplayName Value="/x" /><ProjectPath Value="/Volumes/Muziek &amp; co/Ableton/" /></LibraryProject></UserLibrary><Places><ProjectPath Value="/fout" /></Places></ContentLibrary></Ableton>"#
 t("User Library uit Library.cfg", gebruikersBibliotheek(uitCfg: cfg) == "/Volumes/Muziek & co/Ableton/User Library" && gebruikersBibliotheek(uitCfg: "<x/>") == nil)
+let wachtOpHue = DispatchSemaphore(value: 0); Task.detached { await hueProef(); await matterProef(); wachtOpHue.signal() }; wachtOpHue.wait()
 print(fouten == 0 ? "ALLES GOED" : "\(fouten) FOUTEN"); exit(fouten == 0 ? 0 : 1)

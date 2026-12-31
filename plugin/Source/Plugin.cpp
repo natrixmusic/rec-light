@@ -59,16 +59,19 @@ namespace
 //==============================================================================
 namespace
 {
-    std::atomic<bool> gekozenNederlands { false };
+    std::atomic<bool> gekozenNederlands { false }, gekozenThuis { true };
     juce::CriticalSection& bestandSlot() { static juce::CriticalSection s; return s; } // alle plugins in deze DAW delen een bestand
 }
 bool inHetNederlands() { return gekozenNederlands.load(); }
+bool langsThuis() { return gekozenThuis.load(); }
 juce::String nl (const char* nederlands, const char* engels) { return juce::String::fromUTF8 (inHetNederlands() ? nederlands : engels); }
 
-void leesTaal()
+void leesKeuze()
 {
     const juce::ScopedLock l (bestandSlot());
-    gekozenNederlands = Huis::lees().taal == "nl";
+    const auto h = Huis::lees();
+    gekozenNederlands = h.taal == "nl";
+    gekozenThuis = h.gebruikt;
 }
 
 void zetTaal (bool nederlands)
@@ -97,6 +100,7 @@ Huis Huis::lees()
     h.ip = st.getProperty ("ip", {}).toString();
     h.ipVan = st.getProperty ("ip_van", {}).toString();
     h.taal = st.getProperty ("taal", h.taal).toString();
+    if (const auto* w = st["wegen"].getArray()) h.gebruikt = w->contains ("ha");
     return h;
 }
 
@@ -198,7 +202,12 @@ Verbinding::Stand Verbinding::stand() const
     s.gekoppeld = leeft (script);
     const auto a = s.app ? app.waar.load() : 0, l = s.gekoppeld ? script.waar.load() : 0;
     s.waar = l == arrangement || l == session ? static_cast<Waar> (l) : a != 0 ? static_cast<Waar> (a) : l != 0 ? static_cast<Waar> (l) : eigen();
-    s.thuis = s.app ? app.thuis.load() : s.gekoppeld ? script.thuis.load() : zelfThuis.load();
+    s.thuis = s.app ? app.thuis.load() : langsThuis() && (s.gekoppeld ? script.thuis.load() : zelfThuis.load());
+    if (! s.thuis && (s.app || langsThuis()))
+    {
+        const juce::ScopedLock l (slot);
+        s.stil = s.app && appStil.isNotEmpty() ? appStil : "Home Assistant";
+    }
     return s;
 }
 
@@ -213,10 +222,11 @@ void Verbinding::lees (const juce::String& tekst)
     {
         const juce::ScopedLock l (slot);
         appAdres = v.getProperty ("adres", {}).toString();
+        appStil = v.getProperty ("stil", {}).toString().substring (0, 40);
         appAntwoord = ! v.hasProperty ("antwoord") ? Nakijker::bezig : static_cast<bool> (v["antwoord"]) ? Nakijker::goed : Nakijker::fout;
     }
     b.waar = w;
-    b.thuis = static_cast<bool> (v.getProperty ("ha", true));
+    b.thuis = static_cast<bool> (v.getProperty ("ha", true)) && ! v.hasProperty ("stil");
     b.t = static_cast<bool> (v.getProperty ("weg", false)) ? 0 : juce::Time::currentTimeMillis();
 }
 
@@ -245,6 +255,7 @@ void Verbinding::meld (juce::DatagramSocket& s, Waar w)
 bool Verbinding::stuurNaarHuis (Waar w, const Huis::Stop& stop) // enkel als er geen app en geen script is
 {
     const auto h = Huis::lees();
+    if (! h.gebruikt) return false;            // de lampen hangen aan de app
     const juce::String aan = w != niets ? "true" : "false"; // "opname" is de naam van voor versie 1.2, die blijft meegaan
     return h.vraag ("POST /api/webhook/" + h.haak, R"({"recording":)" + aan + R"(,"opname":)" + aan + R"(,"source":")" + namen[w] + R"(","from":"plugin"})", stop);
 }
@@ -273,7 +284,7 @@ void Verbinding::run()
 
         const auto nu = juce::Time::currentTimeMillis();
         const auto w = eigen();
-        if (nu - gemeld >= 1000) leesTaal();
+        if (nu - gemeld >= 1000) leesKeuze();
         if (w != was || nu - gemeld >= 1000) { meld (s, w); was = w; gemeld = nu; }
 
         const auto alleen = ! leeft (app) && ! leeft (script);
@@ -353,7 +364,7 @@ public:
     }
 };
 
-/// Het blad achter het tandwieltje: waar staat Home Assistant, en welke taal wil je?
+/// Het blad achter het tandwieltje: waar staat Home Assistant, en welke taal wil je? Bedient de app je lampen zelf, dan valt er hier geen adres te kiezen.
 class Instelblad final : public juce::Component, private juce::Timer
 {
 public:
@@ -404,6 +415,8 @@ public:
 
     void open()
     {
+        leesKeuze();
+        zetThuis (langsThuis());
         adres = Huis::lees().tekst();
         veld.setText (adres, false);
         bewaard = fout = zelf = false;
@@ -411,7 +424,7 @@ public:
         toFront (false);
         startTimerHz (10);
         timerCallback();
-        if (isShowing()) veld.grabKeyboardFocus();
+        if (isShowing()) { if (thuis) veld.grabKeyboardFocus(); else terug.grabKeyboardFocus(); }
     }
     void sluit() { stopTimer(); setVisible (false); if (dicht) dicht(); }
 
@@ -435,6 +448,13 @@ public:
     }
 
 private:
+    void zetThuis (bool t)
+    {
+        thuis = t;
+        veld.setVisible (t);
+        bewaar.setVisible (t);
+        repaint();
+    }
     void vertaal()
     {
         nederlands = inHetNederlands();
@@ -465,8 +485,12 @@ private:
         g.drawText (nl ("Instellingen", "Settings"), 20, 18, getWidth() - 40 - 176, 20, juce::Justification::centredLeft);
         g.setColour (kleur::zacht);
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
-        g.drawText (nl ("Intern IP-adres van Home Assistant", "Internal IP address of Home Assistant"), 20, 46, getWidth() - 40, 18, juce::Justification::centredLeft);
-        g.drawText (nl ("Geldt ook voor de app en voor Live.", "Also applies to the app and to Live."), 20, 138, getWidth() - 40, 18, juce::Justification::centredLeft);
+        if (thuis)
+        {
+            g.drawText (nl ("Intern IP-adres van Home Assistant", "Internal IP address of Home Assistant"), 20, 46, getWidth() - 40, 18, juce::Justification::centredLeft);
+            g.drawText (nl ("Geldt ook voor de app en voor Live.", "Also applies to the app and to Live."), 20, 138, getWidth() - 40, 18, juce::Justification::centredLeft);
+        }
+        else g.drawFittedText (nl ("De app Rec-licht bedient je lampen. Je kiest ze daar, in de menubalk van je Mac.", "The Rec-licht app controls your lights. You choose them there, in the menu bar of your Mac."), 20, 56, getWidth() - 40, 40, juce::Justification::topLeft, 2);
         g.setColour (lampje);
         g.fillEllipse (21.0f, 121.0f, 8.0f, 8.0f);
         g.setColour (kleur::tekst);
@@ -476,6 +500,13 @@ private:
     {
         using K = Nakijker;
         if (nederlands != inHetNederlands()) vertaal();
+        if (thuis != langsThuis()) zetThuis (langsThuis());
+        if (! thuis)
+        {
+            const auto v = verbinding.stand();
+            zeg (! v.app ? nl ("Open de app Rec-licht", "Open the Rec-licht app") : v.thuis ? nl ("De app staat open", "The app is open") : v.stil + " " + nl ("antwoordt niet", "does not answer"), v.app && v.thuis ? kleur::groen : kleur::rood);
+            return;
+        }
         auto s = verbinding.volgensApp (adres);
         if (s == K::niets) // zonder de app kijken we zelf, anders vraagt macOS nodeloos of Live je netwerk op mag
         {
@@ -484,7 +515,10 @@ private:
         }
         const juce::String begin = bewaard ? nl ("Bewaard. ", "Saved. ") : juce::String();
         const auto t = fout ? nl ("Dat adres begrijp ik niet", "That is not a valid address") : begin + (s == K::goed ? nl ("Home Assistant antwoordt", "Home Assistant answers") : s == K::fout ? nl ("Geen antwoord op dit adres", "No answer at this address") : nl ("Even kijken...", "Checking..."));
-        const auto l = fout || s == K::fout ? kleur::rood : s == K::goed ? kleur::groen : kleur::zacht;
+        zeg (t, fout || s == K::fout ? kleur::rood : s == K::goed ? kleur::groen : kleur::zacht);
+    }
+    void zeg (const juce::String& t, juce::Colour l)
+    {
         if (t == stand && l == lampje) return;
         stand = t;
         lampje = l;
@@ -498,7 +532,7 @@ private:
     juce::TextButton terug, bewaar, engels { "English" }, ned { "Nederlands" };
     juce::String stand, adres;
     juce::Colour lampje;
-    bool bewaard = false, fout = false, zelf = false, nederlands = false;
+    bool bewaard = false, fout = false, zelf = false, nederlands = false, thuis = true;
 };
 
 class Bord final : public juce::AudioProcessorEditor, private juce::Timer
@@ -507,7 +541,7 @@ public:
     explicit Bord (RecLicht& e) : AudioProcessorEditor (e), eigenaar (e), blad (e.kijker, e.verbinding), koppeling (e.knoppen, "hand", knop)
     {
         e.verbinding.begin();
-        leesTaal();
+        leesKeuze();
         vertaal();
         knop.setColour (juce::ToggleButton::textColourId, juce::Colour (0xffc9ced4));
         knop.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xffff5247));
@@ -577,7 +611,7 @@ private:
         const auto s = eigenaar.verbinding.stand();
         const auto rood = s.waar != V::niets;
         const auto live = gast.isAbletonLive();
-        const auto stil = nl ("Home Assistant antwoordt niet", "Home Assistant does not answer");
+        const auto stil = s.stil.isEmpty() ? nl ("Open de app Rec-licht", "Open the Rec-licht app") : s.stil + " " + nl ("antwoordt niet", "does not answer");
         const auto t = s.waar == V::arrangement ? nl ("Opname in Arrangement", "Recording in Arrangement") : s.waar == V::session ? nl ("Opname in Session", "Recording in Session")
                      : s.waar == V::hand ? nl ("Rood met de hand", "Red by hand") : s.waar == V::midi ? nl ("Opname via MIDI", "Recording via MIDI") : s.waar == V::daw ? nl ("Opname bezig", "Recording")
                      : live && ! s.gekoppeld ? nl ("Nog niet gekoppeld met Live", "Not connected to Live yet") : nl ("Klaar voor opname", "Ready to record");
